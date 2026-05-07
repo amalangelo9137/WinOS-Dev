@@ -8,11 +8,57 @@
 #include <Protocol/GraphicsOutput.h>
 #include <Guid/FileInfo.h>
 #include <IndustryStandard/PeImage.h>
+#include <intrin.h>
 
 #include "Shared.h"
 
 extern CONST UINT32 _gUefiDriverRevision = 0;
 CHAR8* gEfiCallerBaseName = "WinOS-Dev";
+
+static BOOLEAN EndsWithIgnoreCase(const char* value, const char* suffix) {
+    if (value == NULL || suffix == NULL) {
+        return FALSE;
+    }
+
+    UINTN valueLength = AsciiStrLen(value);
+    UINTN suffixLength = AsciiStrLen(suffix);
+    if (suffixLength > valueLength) {
+        return FALSE;
+    }
+
+    return AsciiStriCmp(value + (valueLength - suffixLength), suffix) == 0;
+}
+
+static UINT32 InferAssetTypeFromPath(const char* path) {
+    if (path == NULL) {
+        return AssetTypeUnknown;
+    }
+
+    if (EndsWithIgnoreCase(path, ".bmp")) return AssetTypeBitmap;
+    if (EndsWithIgnoreCase(path, ".gif")) return AssetTypeGif;
+    if (EndsWithIgnoreCase(path, ".wdexe")) return AssetTypeAppPackage;
+    if (EndsWithIgnoreCase(path, ".psf")) return AssetTypePsfFont;
+    return AssetTypeUnknown;
+}
+
+static UINT32 DetectAssetType(const void* buffer, UINTN size) {
+    if (buffer == NULL || size < 4) {
+        return AssetTypeUnknown;
+    }
+
+    const UINT8* bytes = (const UINT8*)buffer;
+    if (size >= 2 && bytes[0] == 'B' && bytes[1] == 'M') return AssetTypeBitmap;
+    if (size >= 4 && bytes[0] == 'W' && bytes[1] == 'D' && bytes[2] == 'X' && bytes[3] == 'E') return AssetTypeAppPackage;
+    if (size >= 3 && bytes[0] == 'G' && bytes[1] == 'I' && bytes[2] == 'F') return AssetTypeGif;
+    if (size >= sizeof(PSF1_HEADER)) {
+        const PSF1_HEADER* font = (const PSF1_HEADER*)buffer;
+        if (font->Magic[0] == 0x36 && font->Magic[1] == 0x04) {
+            return AssetTypePsfFont;
+        }
+    }
+
+    return AssetTypeUnknown;
+}
 
 // Helper to load raw bytes from USB
 void* LoadFileIntoRAM(EFI_FILE* Directory, CHAR16* Path, UINTN* LoadedSize) {
@@ -44,7 +90,7 @@ void* LoadFileIntoRAM(EFI_FILE* Directory, CHAR16* Path, UINTN* LoadedSize) {
 
 EFI_STATUS EFIAPI UefiMain(IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE* SystemTable) {
     gST->ConOut->ClearScreen(gST->ConOut);
-    Print(L"=== WinOS Bootloader v4.0 (BackBuffer Patch) ===\n");
+    Print(L"==> WinOS-Dev 0.1a (Development Build) <==\n");
 
     // 1. Setup Graphics (GOP)
     EFI_GRAPHICS_OUTPUT_PROTOCOL* GOP;
@@ -60,7 +106,7 @@ EFI_STATUS EFIAPI UefiMain(IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE* Syste
     RootDir->SetPosition(RootDir, 0);
 
     // 3. Asset Index Parsing
-    Print(L"Parsing index.wfs...\n");
+    Print(L"Parsing index file (at {ESP}/index.wfs)...\n");
     void* IndexRaw = LoadFileIntoRAM(RootDir, L"\\index.wfs", NULL);
     ASSET_TABLE* Table;
     gBS->AllocatePool(EfiLoaderData, sizeof(ASSET_TABLE), (void**)&Table);
@@ -95,9 +141,19 @@ EFI_STATUS EFIAPI UefiMain(IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE* Syste
             UINTN AssetSize = 0;
             void* AssetAddr = LoadFileIntoRAM(RootDir, UPath, &AssetSize);
             if (AssetAddr) {
+                UINT32 expectedType = InferAssetTypeFromPath(PathStart);
+                UINT32 actualType = DetectAssetType(AssetAddr, AssetSize);
+                if (expectedType != AssetTypeUnknown &&
+                    actualType != AssetTypeUnknown &&
+                    expectedType != actualType) {
+                    Print(L"Skipping mismatched asset type: %a\n", NameStart);
+                    continue;
+                }
+
                 AsciiStrCpyS(Table->Entries[Table->Count].Name, 32, NameStart);
                 Table->Entries[Table->Count].Address = AssetAddr;
                 Table->Entries[Table->Count].Size = (UINT32)AssetSize;
+                Table->Entries[Table->Count].Type = actualType;
                 Table->Count++;
             }
         }
@@ -121,15 +177,15 @@ EFI_STATUS EFIAPI UefiMain(IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE* Syste
     // Load System Font
     VOID* FontFileBuffer = LoadFileIntoRAM(RootDir, L"font.psf", NULL);
     if (FontFileBuffer == NULL) {
-        Print(L"bro place the font at the root directory :) (name it font)\n");
+        Print(L"bro place the font at the root directory :) (at {ESP}/font.psf)\n");
         return EFI_NOT_FOUND;
     }
     BootConfig.Font = (PSF1_HEADER*)FontFileBuffer;
 
     // 5. Load & Map KERNEL.EXE
-    Print(L"Loading Kernel...\n");
+    Print(L"Loading Kernel (at {ESP}/KERNEL)...\n");
     void* KernelRaw = LoadFileIntoRAM(RootDir, L"\\KERNEL", NULL);
-    if (!KernelRaw) { Print(L"KERNEL not found!\n"); while (1); }
+    if (!KernelRaw) { Print(L"KERNEL not found!\n"); while (1) __halt(); }
 
     EFI_IMAGE_DOS_HEADER* DOSHeader = (EFI_IMAGE_DOS_HEADER*)KernelRaw;
     EFI_IMAGE_NT_HEADERS64* NTHeaders = (EFI_IMAGE_NT_HEADERS64*)((UINT8*)KernelRaw + DOSHeader->e_lfanew);
@@ -159,7 +215,8 @@ EFI_STATUS EFIAPI UefiMain(IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE* Syste
     gBS->ExitBootServices(ImageHandle, MMapKey);
     KernelStart(&BootConfig);
 
-    while (1);
+    while (1) __halt();
+
     return EFI_SUCCESS;
 }
 

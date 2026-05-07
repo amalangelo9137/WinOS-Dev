@@ -8,6 +8,7 @@ static const int APP_MAX_BINDINGS = 128;
 static const int APP_MAX_ASSETS = 16;
 static const int APP_TEXT_CAPACITY = 64;
 static const int APP_ASSET_ALIAS_CAPACITY = 32;
+static const int APP_LAYOUT_PERCENT_BASE = -1000000;
 
 enum AppElementType : uint32_t {
     AppElementTypeRootWindow = 0,
@@ -17,6 +18,11 @@ enum AppElementType : uint32_t {
     AppElementTypeButton = 4,
     AppElementTypeSlider = 5,
     AppElementTypeTextField = 6,
+    AppElementTypeToggle = 7,
+    AppElementTypeDropdown = 8,
+    AppElementTypeCanvas = 9,
+    AppElementTypeCanvasGroup = 10,
+    AppElementTypeGridLayoutGroup = 11,
 };
 
 enum AppElementFlags : uint32_t {
@@ -25,6 +31,7 @@ enum AppElementFlags : uint32_t {
     AppElementFlagDraggableRegion = 1 << 2,
     AppElementFlagClipChildren = 1 << 3,
     AppElementFlagWindowFrame = 1 << 4,
+    AppElementFlagAlwaysOnTop = 1 << 5,
 };
 
 enum AppEventType : uint32_t {
@@ -34,6 +41,7 @@ enum AppEventType : uint32_t {
     AppEventClick = 3,
     AppEventValueChanged = 4,
     AppEventFocusChanged = 5,
+    AppEventUpdate = 6,
 };
 
 enum AppActionType : uint32_t {
@@ -51,6 +59,7 @@ enum AppActionType : uint32_t {
     AppActionRestoreWindow = 11,
     AppActionSetTextFromSystemState = 12,
     AppActionLaunchNextApp = 13,
+    AppActionLaunchAppFromSourceText = 14,
 };
 
 enum AppPropertyType : uint32_t {
@@ -88,6 +97,21 @@ struct AppElement {
     int32_t Y;
     int32_t Width;
     int32_t Height;
+    int32_t AnchorMinXPercent;
+    int32_t AnchorMinYPercent;
+    int32_t AnchorMaxXPercent;
+    int32_t AnchorMaxYPercent;
+    int32_t TranslateX;
+    int32_t TranslateY;
+    int32_t ScaleXPercent;
+    int32_t ScaleYPercent;
+    int32_t PivotXPercent;
+    int32_t PivotYPercent;
+    int32_t RotationDegrees;
+    int32_t OpacityPercent;
+    int32_t GridColumns;
+    int32_t GridSpacingX;
+    int32_t GridSpacingY;
     int32_t ZIndex;
     uint32_t BackgroundColor;
     uint32_t ForegroundColor;

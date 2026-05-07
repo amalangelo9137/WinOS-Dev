@@ -33,11 +33,14 @@ extern "C" __declspec(dllexport) void KernelMain(BOOT_CONFIG* config) {
 
     while (true) {
         if (MouseStateDirty) {
-            int mouseX = MouseX;
-            int mouseY = MouseY;
-            bool mouseLeftDown = MouseLeftDown;
+            //int mouseX = MouseX;
+            //int mouseY = MouseY;
+            //bool mouseLeftDown = MouseLeftDown;
             MouseStateDirty = false;
-            WindowManagerHandleMouseState(mouseX, mouseY, mouseLeftDown);
+            //WindowManagerHandleMouseState(mouseX, mouseY, mouseLeftDown);
+
+            // idk, maybe this is faster?
+            WindowManagerHandleMouseState(MouseX, MouseY, MouseLeftDown);
         }
 
         KeyboardInputEvent keyboardEvent;

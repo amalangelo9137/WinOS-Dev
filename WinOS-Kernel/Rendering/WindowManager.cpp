@@ -1,14 +1,16 @@
 #include "WindowManager.h"
 #include "Renderer.h"
+#include "AppTransform.h"
 
 #include <intrin.h>
 
 #include "../InitFS/Assets.h"
 
-static const int MAX_DESKTOP_PIXELS = 1920 * 1080;
-static const int MAX_WINDOW_PIXELS = 1920 * 1080;
+// both resolutions are locked at 16:10 1080p for now
+static const int MAX_DESKTOP_PIXELS = 1920 * 1200;
+static const int MAX_WINDOW_PIXELS = 1920 * 1200;
+
 static const int MAX_DIRTY_RECTS = 32;
-static const int TASKBAR_HEIGHT = 36;
 static const int DESKTOP_MARGIN = 12;
 static const int CURSOR_FALLBACK_WIDTH = 12;
 static const int CURSOR_FALLBACK_HEIGHT = 18;
@@ -16,17 +18,12 @@ static const int WINDOW_SHADOW_SIZE = 6;
 static const int RESIZE_HANDLE_SIZE = 16;
 static const int MIN_WINDOW_WIDTH = 240;
 static const int MIN_WINDOW_HEIGHT = 160;
-static const int TASKBAR_APP_BUTTON_X = 96;
-static const int TASKBAR_APP_BUTTON_WIDTH = 180;
-static const int TASKBAR_APP_BUTTON_HEIGHT = 24;
 static const int MAX_APP_PACKAGES = 16;
 static const int MAX_GIF_ANIMATIONS = 4;
 static const int MAX_GIF_FRAMES = 64;
 static const int MAX_GIF_CANVAS_PIXELS = 512 * 512;
 
 static const uint32_t DESKTOP_COLOR = 0x0F1720;
-static const uint32_t TASKBAR_COLOR = 0x111922;
-static const uint32_t TASKBAR_EDGE_COLOR = 0x2F7D55;
 static const uint32_t WINDOW_SHADOW_COLOR = 0x081019;
 static const uint32_t WINDOW_TEXT_COLOR = 0xF4F8FC;
 static const uint32_t WINDOW_TEXT_MUTED_COLOR = 0xB7C1CC;
@@ -73,7 +70,7 @@ static int ResizeOriginHeight = 0;
 static int AppPackageCount = 0;
 static int CurrentAppIndex = -1;
 static int LastRenderedSecond = -1;
-static uint64_t TicksPerMillisecond = 3000000;
+static uint64_t TicksPerMillisecond = 8192;
 static int CursorBitmapWidth = 0;
 static int CursorBitmapHeight = 0;
 static int CursorStride = 0;
@@ -119,6 +116,9 @@ struct GifAnimationState {
 };
 
 static GifAnimationState GifAnimations[MAX_GIF_ANIMATIONS] = {};
+static uint16_t GifPrefixTable[4096] = {};
+static uint8_t GifSuffixTable[4096] = {};
+static uint8_t GifDecodeStack[4097] = {};
 
 static const char* CursorMask[CURSOR_FALLBACK_HEIGHT] = {
     "X...........",
@@ -131,13 +131,13 @@ static const char* CursorMask[CURSOR_FALLBACK_HEIGHT] = {
     "XOOOOOOX....",
     "XOOOOOOOX...",
     "XOOOOOOOOX..",
-    "XOOOOXXXXX..",
-    "XOOXXOOX....",
-    "XOX..XOOX...",
-    "XX....XOOX..",
-    "X......XOOX.",
-    "........XOOX",
-    ".........XX.",
+    "XOOOOXXXXXX.",
+    "XOOXXOOXXXXX",
+    "XOX.........",
+    "XX..........",
+    "X...........",
+    "............",
+    "............",
     "............"
 };
 
@@ -145,8 +145,15 @@ static void RenderDesktopSurface();
 static void UpdateSystemStateBindings();
 static bool OpenAppByAlias(const char* packageAlias);
 static void CopyText(char* destination, int capacity, const char* source);
+static void AppendText(char* destination, int capacity, const char* source);
 static bool TextEqualsIgnoreCase(const char* left, const char* right);
 static void ResetGifAnimations();
+static void AddWindowDirtyRect();
+static void DispatchEvent(uint32_t sourceElementId, uint32_t eventType);
+static void DispatchUpdateEvents();
+static bool HasUpdateEvents();
+static void GetElementResolvedLayout(const AppScene* scene, const AppElement* element, ResolvedElementLayout* layout);
+static bool TryResolveGridChildLayout(const AppScene* scene, const AppElement* element, ResolvedElementLayout* layout);
 
 static bool PointInRect(int x, int y, int rectX, int rectY, int rectWidth, int rectHeight) {
     return x >= rectX && x < (rectX + rectWidth) && y >= rectY && y < (rectY + rectHeight);
@@ -158,9 +165,27 @@ static int ClampInt(int value, int minimum, int maximum) {
     return value;
 }
 
+static bool IsAppLayoutPercentValue(int value) {
+    return value >= APP_LAYOUT_PERCENT_BASE - APP_LAYOUT_PERCENT_RANGE &&
+        value <= APP_LAYOUT_PERCENT_BASE + APP_LAYOUT_PERCENT_RANGE;
+}
+
+static bool UsesPivotedAnchor(const AppElement* element) {
+    if (element == nullptr) {
+        return false;
+    }
+
+    if (element->AnchorMinXPercent != element->AnchorMaxXPercent ||
+        element->AnchorMinYPercent != element->AnchorMaxYPercent) {
+        return false;
+    }
+
+    return element->AnchorMinXPercent != 0 || element->AnchorMinYPercent != 0;
+}
+
 static int WorkAreaHeight() {
     if (DesktopConfig == nullptr) return 0;
-    return (int)DesktopConfig->Height - TASKBAR_HEIGHT - DESKTOP_MARGIN;
+    return (int)DesktopConfig->Height - DESKTOP_MARGIN;
 }
 
 static int WindowDisplayWidth() {
@@ -188,16 +213,189 @@ static bool AppHasWindowFrame() {
     return root != nullptr && (root->Flags & AppElementFlagWindowFrame) != 0;
 }
 
+static bool AppAlwaysOnTop() {
+    const AppElement* root = RootWindowElement();
+    return root != nullptr && (root->Flags & AppElementFlagAlwaysOnTop) != 0;
+}
+
+static int ConfiguredMinWindowWidth() {
+    const AppElement* root = RootWindowElement();
+    if (root != nullptr && root->MinValue > 0) {
+        return root->MinValue;
+    }
+
+    return MIN_WINDOW_WIDTH;
+}
+
+static int ConfiguredMinWindowHeight() {
+    const AppElement* root = RootWindowElement();
+    if (root != nullptr && root->MaxValue > 0) {
+        return root->MaxValue;
+    }
+
+    return MIN_WINDOW_HEIGHT;
+}
+
+static int ConfiguredMinWindowAspectPercent() {
+    const AppElement* root = RootWindowElement();
+    if (root != nullptr && root->Value > 0) {
+        return root->Value;
+    }
+
+    return 0;
+}
+
+static void ApplyInitialWindowBoundsFromRoot() {
+    if (DesktopConfig == nullptr || !BootAppScene.Loaded) {
+        return;
+    }
+
+    const AppElement* root = RootWindowElement();
+    int screenWidth = (int)DesktopConfig->Width;
+    int screenHeight = WorkAreaHeight();
+    if (screenWidth <= 0) screenWidth = BootAppScene.CanvasWidth;
+    if (screenHeight <= 0) screenHeight = BootAppScene.CanvasHeight;
+
+    WindowWidth = root != nullptr ? ResolveAppLayoutValue(root->Width, screenWidth, true) : BootAppScene.CanvasWidth;
+    WindowHeight = root != nullptr ? ResolveAppLayoutValue(root->Height, screenHeight, true) : BootAppScene.CanvasHeight;
+
+    bool hasPosition = root != nullptr &&
+        (root->X != 0 || root->Y != 0 || IsAppLayoutPercentValue(root->X) || IsAppLayoutPercentValue(root->Y));
+
+    if (hasPosition) {
+        int pivotX = ClampAppPercent(root->PivotXPercent, 0, 100, 50);
+        int pivotY = ClampAppPercent(root->PivotYPercent, 0, 100, 50);
+        int anchorX = ResolveAppLayoutValue(root->X, screenWidth, false);
+        int anchorY = ResolveAppLayoutValue(root->Y, screenHeight, false);
+        WindowX = anchorX - ((WindowWidth * pivotX) / 100);
+        WindowY = anchorY - ((WindowHeight * pivotY) / 100);
+    }
+    else {
+        WindowX = (screenWidth - WindowWidth) / 2;
+        WindowY = (screenHeight - WindowHeight) / 2;
+    }
+}
+
+static void ClampWindowSizeToConstraints() {
+    if (!BootAppScene.Loaded) {
+        return;
+    }
+
+    int minimumWidth = ConfiguredMinWindowWidth();
+    int minimumHeight = ConfiguredMinWindowHeight();
+
+    if (WindowWidth < minimumWidth) WindowWidth = minimumWidth;
+    if (WindowHeight < minimumHeight) WindowHeight = minimumHeight;
+
+    int minimumAspectPercent = ConfiguredMinWindowAspectPercent();
+    if (minimumAspectPercent > 0 && WindowHeight > 0) {
+        int minimumAspectWidth = (WindowHeight * minimumAspectPercent) / 100;
+        if (minimumAspectWidth > WindowWidth) {
+            WindowWidth = minimumAspectWidth;
+        }
+    }
+
+    if (DesktopConfig != nullptr) {
+        int maximumWidth = (int)DesktopConfig->Width - (DESKTOP_MARGIN * 2);
+        int maximumHeight = WorkAreaHeight() - DESKTOP_MARGIN;
+        if (maximumWidth < minimumWidth) maximumWidth = minimumWidth;
+        if (maximumHeight < minimumHeight) maximumHeight = minimumHeight;
+
+        if (WindowWidth > maximumWidth) WindowWidth = maximumWidth;
+        if (WindowHeight > maximumHeight) WindowHeight = maximumHeight;
+    }
+}
+
 static bool AppWindowVisible() {
     return BootAppScene.Loaded && BootAppScene.WindowOpen && AppSurface.Valid && !WindowMinimized;
 }
 
-static int TaskbarButtonY() {
-    if (DesktopConfig == nullptr) {
-        return 0;
+static int RunningWindowCount() {
+    return BootAppScene.Loaded && BootAppScene.WindowOpen ? 1 : 0;
+}
+
+static const char* CurrentAppTitle() {
+    const AppElement* root = RootWindowElement();
+    if (root != nullptr && root->Text[0] != '\0') {
+        return root->Text;
     }
 
-    return (int)DesktopConfig->Height - TASKBAR_HEIGHT + ((TASKBAR_HEIGHT - TASKBAR_APP_BUTTON_HEIGHT) / 2);
+    return CurrentAppAlias[0] != '\0' ? CurrentAppAlias : "BOOTAPP";
+}
+
+static void BuildDiscoveredAppsText(char* buffer, int capacity) {
+    if (buffer == nullptr || capacity <= 0) {
+        return;
+    }
+
+    buffer[0] = '\0';
+    for (int index = 0; index < AppPackageCount; index++) {
+        if (AppPackageAliases[index][0] == '\0') {
+            continue;
+        }
+
+        if (buffer[0] != '\0') {
+            AppendText(buffer, capacity, ",");
+        }
+
+        AppendText(buffer, capacity, AppPackageAliases[index]);
+    }
+
+    if (buffer[0] == '\0') {
+        CopyText(buffer, capacity, "NONE");
+    }
+}
+
+static void BuildRunningAppsText(char* buffer, int capacity) {
+    if (buffer == nullptr || capacity <= 0) {
+        return;
+    }
+
+    if (RunningWindowCount() > 0) {
+        CopyText(buffer, capacity, CurrentAppTitle());
+        return;
+    }
+
+    CopyText(buffer, capacity, "NONE");
+}
+
+static bool TryBuildRunningAppSlotText(const char* stateKey, char* buffer, int capacity) {
+    static const char prefix[] = "RUNNING_APP_SLOT_";
+    int prefixLength = (int)(sizeof(prefix) - 1);
+    if (stateKey == nullptr) {
+        return false;
+    }
+
+    for (int index = 0; index < prefixLength; index++) {
+        if (stateKey[index] != prefix[index]) {
+            return false;
+        }
+    }
+
+    int slot = 0;
+    int cursor = prefixLength;
+    if (stateKey[cursor] == '\0') {
+        return false;
+    }
+
+    while (stateKey[cursor] != '\0') {
+        char ch = stateKey[cursor];
+        if (ch < '0' || ch > '9') {
+            return false;
+        }
+
+        slot = (slot * 10) + (ch - '0');
+        cursor++;
+    }
+
+    if (slot == 0 && RunningWindowCount() > 0) {
+        CopyText(buffer, capacity, CurrentAppTitle());
+    }
+    else {
+        CopyText(buffer, capacity, "NONE");
+    }
+
+    return true;
 }
 
 static uint8_t ReadRtcRegister(uint8_t reg) {
@@ -401,6 +599,33 @@ static bool TextEqualsIgnoreCase(const char* left, const char* right) {
     return true;
 }
 
+static bool ResolveAppAliasFromText(const char* text, char* aliasBuffer, int aliasCapacity) {
+    if (text == nullptr || text[0] == '\0' || aliasBuffer == nullptr || aliasCapacity <= 0) {
+        return false;
+    }
+
+    for (int index = 0; index < AppPackageCount; index++) {
+        if (TextEqualsIgnoreCase(AppPackageAliases[index], text)) {
+            CopyText(aliasBuffer, aliasCapacity, AppPackageAliases[index]);
+            return true;
+        }
+    }
+
+    for (int index = 0; index < AppPackageCount; index++) {
+        if (!LoadAppScene(DesktopConfig, AppPackageAliases[index], &AppLoadBuffer)) {
+            continue;
+        }
+
+        const AppElement* root = FindAppElement(&AppLoadBuffer, AppLoadBuffer.RootElementId);
+        if (root != nullptr && TextEqualsIgnoreCase(root->Text, text)) {
+            CopyText(aliasBuffer, aliasCapacity, AppPackageAliases[index]);
+            return true;
+        }
+    }
+
+    return false;
+}
+
 static void IntToText(int value, char* buffer, int capacity) {
     if (capacity <= 0) {
         return;
@@ -485,6 +710,7 @@ static void ResetGifAnimations() {
 }
 
 static uint32_t AdjustColor(uint32_t color, int delta) {
+    uint32_t alpha = color & 0xFF000000;
     int red = (int)((color >> 16) & 0xFF) + delta;
     int green = (int)((color >> 8) & 0xFF) + delta;
     int blue = (int)(color & 0xFF) + delta;
@@ -493,7 +719,36 @@ static uint32_t AdjustColor(uint32_t color, int delta) {
     green = ClampInt(green, 0, 255);
     blue = ClampInt(blue, 0, 255);
 
-    return ((uint32_t)red << 16) | ((uint32_t)green << 8) | (uint32_t)blue;
+    return alpha | ((uint32_t)red << 16) | ((uint32_t)green << 8) | (uint32_t)blue;
+}
+
+static uint32_t ColorWithOpacity(uint32_t color, int opacityPercent) {
+    opacityPercent = ClampInt(opacityPercent, 0, 100);
+    uint32_t alpha = (uint32_t)((opacityPercent * 255) / 100);
+    return (alpha << 24) | (color & 0x00FFFFFF);
+}
+
+static uint32_t BlendAppPixelOver(uint32_t source, uint32_t destination) {
+    int sourceAlpha = (int)((source >> 24) & 0xFF);
+    if (sourceAlpha <= 0) {
+        return destination;
+    }
+
+    if (sourceAlpha >= 255) {
+        return 0xFF000000 | (source & 0x00FFFFFF);
+    }
+
+    int destinationAlpha = (int)((destination >> 24) & 0xFF);
+    if (destinationAlpha == 0 && (destination & 0x00FFFFFF) != 0) {
+        destinationAlpha = 255;
+    }
+
+    int inverseAlpha = 255 - sourceAlpha;
+    int outputAlpha = sourceAlpha + ((destinationAlpha * inverseAlpha) / 255);
+    int red = ((((int)((source >> 16) & 0xFF)) * sourceAlpha) + (((int)((destination >> 16) & 0xFF)) * inverseAlpha)) / 255;
+    int green = ((((int)((source >> 8) & 0xFF)) * sourceAlpha) + (((int)((destination >> 8) & 0xFF)) * inverseAlpha)) / 255;
+    int blue = ((((int)(source & 0xFF)) * sourceAlpha) + (((int)(destination & 0xFF)) * inverseAlpha)) / 255;
+    return ((uint32_t)outputAlpha << 24) | ((uint32_t)red << 16) | ((uint32_t)green << 8) | (uint32_t)blue;
 }
 
 static void InitializeSurface(WindowSurface* surface, uint32_t* pixels, int width, int height, int pixelCapacity) {
@@ -538,7 +793,28 @@ static void SurfaceFillRect(WindowSurface* surface, int x, int y, int width, int
 
     for (int drawY = startY; drawY < endY; drawY++) {
         for (int drawX = startX; drawX < endX; drawX++) {
-            surface->Pixels[drawX + (drawY * surface->Stride)] = color;
+            surface->Pixels[drawX + (drawY * surface->Stride)] = 0xFF000000 | color;
+        }
+    }
+}
+
+static void SurfaceFillRectAlpha(WindowSurface* surface, int x, int y, int width, int height, uint32_t color) {
+    if (surface == nullptr || !surface->Valid || width <= 0 || height <= 0) return;
+
+    int startX = ClampInt(x, 0, surface->Width);
+    int startY = ClampInt(y, 0, surface->Height);
+    int endX = ClampInt(x + width, 0, surface->Width);
+    int endY = ClampInt(y + height, 0, surface->Height);
+
+    for (int drawY = startY; drawY < endY; drawY++) {
+        for (int drawX = startX; drawX < endX; drawX++) {
+            uint32_t drawColor = color;
+            if ((drawColor & 0xFF000000) == 0 && (drawColor & 0x00FFFFFF) != 0) {
+                drawColor |= 0xFF000000;
+            }
+
+            uint32_t* pixel = &surface->Pixels[drawX + (drawY * surface->Stride)];
+            *pixel = BlendAppPixelOver(drawColor, *pixel);
         }
     }
 }
@@ -548,6 +824,13 @@ static void SurfaceDrawBorder(WindowSurface* surface, int x, int y, int width, i
     SurfaceFillRect(surface, x, y + height - 1, width, 1, color);
     SurfaceFillRect(surface, x, y, 1, height, color);
     SurfaceFillRect(surface, x + width - 1, y, 1, height, color);
+}
+
+static void SurfaceDrawBorderAlpha(WindowSurface* surface, int x, int y, int width, int height, uint32_t color) {
+    SurfaceFillRectAlpha(surface, x, y, width, 1, color);
+    SurfaceFillRectAlpha(surface, x, y + height - 1, width, 1, color);
+    SurfaceFillRectAlpha(surface, x, y, 1, height, color);
+    SurfaceFillRectAlpha(surface, x + width - 1, y, 1, height, color);
 }
 
 static void SurfacePutChar(WindowSurface* surface, char c, int xOffset, int yOffset, uint32_t color) {
@@ -570,7 +853,8 @@ static void SurfacePutChar(WindowSurface* surface, char c, int xOffset, int yOff
                 continue;
             }
 
-            surface->Pixels[drawX + (drawY * surface->Stride)] = color;
+            uint32_t* pixel = &surface->Pixels[drawX + (drawY * surface->Stride)];
+            *pixel = BlendAppPixelOver(color, *pixel);
         }
     }
 }
@@ -786,10 +1070,6 @@ static bool DecodeGifFrameIndices(const uint8_t* bytes, uint32_t assetSize, cons
     GifSubBlockReader reader;
     InitGifSubBlockReader(&reader, bytes, assetSize, frame->DataOffset);
 
-    uint16_t prefix[4096];
-    uint8_t suffix[4096];
-    uint8_t stack[4097];
-
     int clearCode = 1 << frame->LzwMinimumCodeSize;
     int endCode = clearCode + 1;
     int available = clearCode + 2;
@@ -803,8 +1083,8 @@ static bool DecodeGifFrameIndices(const uint8_t* bytes, uint32_t assetSize, cons
     int outputIndex = 0;
 
     for (int code = 0; code < clearCode; code++) {
-        prefix[code] = 0;
-        suffix[code] = (uint8_t)code;
+        GifPrefixTable[code] = 0;
+        GifSuffixTable[code] = (uint8_t)code;
     }
 
     while (outputIndex < pixelCount) {
@@ -836,7 +1116,7 @@ static bool DecodeGifFrameIndices(const uint8_t* bytes, uint32_t assetSize, cons
             }
 
             if (oldCode == -1) {
-                output[outputIndex++] = suffix[code];
+                output[outputIndex++] = GifSuffixTable[code];
                 oldCode = code;
                 first = code;
                 continue;
@@ -844,21 +1124,21 @@ static bool DecodeGifFrameIndices(const uint8_t* bytes, uint32_t assetSize, cons
 
             int inCode = code;
             if (code >= available) {
-                stack[top++] = (uint8_t)first;
+                GifDecodeStack[top++] = (uint8_t)first;
                 code = oldCode;
             }
 
             while (code >= clearCode) {
-                stack[top++] = suffix[code];
-                code = prefix[code];
+                GifDecodeStack[top++] = GifSuffixTable[code];
+                code = GifPrefixTable[code];
             }
 
-            first = suffix[code];
-            stack[top++] = (uint8_t)first;
+            first = GifSuffixTable[code];
+            GifDecodeStack[top++] = (uint8_t)first;
 
             if (available < 4096) {
-                prefix[available] = (uint16_t)oldCode;
-                suffix[available] = (uint8_t)first;
+                GifPrefixTable[available] = (uint16_t)oldCode;
+                GifSuffixTable[available] = (uint8_t)first;
                 available++;
 
                 if ((available & codeMask) == 0 && available < 4096) {
@@ -871,7 +1151,7 @@ static bool DecodeGifFrameIndices(const uint8_t* bytes, uint32_t assetSize, cons
         }
 
         top--;
-        output[outputIndex++] = stack[top];
+        output[outputIndex++] = GifDecodeStack[top];
     }
 
     return outputIndex == pixelCount;
@@ -1206,7 +1486,7 @@ static void SurfaceDrawGif(WindowSurface* surface, const AppElement* element, in
                 continue;
             }
 
-            surface->Pixels[drawX + (drawY * surface->Stride)] = state->CanvasPixels[sourceIndex];
+            surface->Pixels[drawX + (drawY * surface->Stride)] = 0xFF000000 | state->CanvasPixels[sourceIndex];
         }
     }
 }
@@ -1434,6 +1714,8 @@ static void ClampWindowToDesktop() {
         return;
     }
 
+    ClampWindowSizeToConstraints();
+
     int maxX = (int)DesktopConfig->Width - DESKTOP_MARGIN - WindowDisplayWidth();
     int maxY = WorkAreaHeight() - WindowDisplayHeight();
 
@@ -1519,34 +1801,171 @@ static void MaximizeWindow() {
     WindowY = DESKTOP_MARGIN;
     WindowWidth = (int)DesktopConfig->Width - (DESKTOP_MARGIN * 2);
     WindowHeight = WorkAreaHeight() - DESKTOP_MARGIN;
-    if (WindowWidth < MIN_WINDOW_WIDTH) WindowWidth = MIN_WINDOW_WIDTH;
-    if (WindowHeight < MIN_WINDOW_HEIGHT) WindowHeight = MIN_WINDOW_HEIGHT;
     ClampWindowToDesktop();
     UpdateSystemStateBindings();
     InvalidateDesktop();
     AddWindowDirtyRect();
 }
 
-static void GetElementAbsoluteBounds(const AppScene* scene, const AppElement* element, int* x, int* y, int* width, int* height) {
-    int absoluteX = element->X;
-    int absoluteY = element->Y;
-    int currentParentId = element->ParentId;
+static void GetElementResolvedLayout(const AppScene* scene, const AppElement* element, ResolvedElementLayout* layout) {
+    if (scene == nullptr || element == nullptr || layout == nullptr) {
+        return;
+    }
 
-    while (currentParentId >= 0) {
-        const AppElement* parent = FindAppElement(scene, (uint32_t)currentParentId);
-        if (parent == nullptr) {
+    if (TryResolveGridChildLayout(scene, element, layout)) {
+        return;
+    }
+
+    int baseX = ResolveAppLayoutValue(element->X, scene->CanvasWidth, false);
+    int baseY = ResolveAppLayoutValue(element->Y, scene->CanvasHeight, false);
+    int baseWidth = ResolveAppLayoutValue(element->Width, scene->CanvasWidth, true);
+    int baseHeight = ResolveAppLayoutValue(element->Height, scene->CanvasHeight, true);
+    int parentOpacity = 100;
+
+    if (element->Type == AppElementTypeRootWindow && element->ParentId < 0) {
+        int pivotXPercent = ClampAppPercent(element->PivotXPercent, 0, 100, 50);
+        int pivotYPercent = ClampAppPercent(element->PivotYPercent, 0, 100, 50);
+        layout->X = 0;
+        layout->Y = 0;
+        layout->Width = scene->CanvasWidth;
+        layout->Height = scene->CanvasHeight;
+        layout->PivotXPercent = pivotXPercent;
+        layout->PivotYPercent = pivotYPercent;
+        layout->RotationDegrees = element->RotationDegrees;
+        layout->OpacityPercent = ClampAppPercent(element->OpacityPercent, 0, 100, 100);
+        return;
+    }
+
+    if (element->ParentId >= 0) {
+        const AppElement* parent = FindAppElement(scene, (uint32_t)element->ParentId);
+        if (parent != nullptr) {
+            ResolvedElementLayout parentLayout = {};
+            GetElementResolvedLayout(scene, parent, &parentLayout);
+            int anchorLeft = parentLayout.X + ((parentLayout.Width * ClampAppPercent(element->AnchorMinXPercent, 0, 100, 0)) / 100);
+            int anchorTop = parentLayout.Y + ((parentLayout.Height * ClampAppPercent(element->AnchorMinYPercent, 0, 100, 0)) / 100);
+            int anchorRight = parentLayout.X + ((parentLayout.Width * ClampAppPercent(element->AnchorMaxXPercent, 0, 100, 0)) / 100);
+            int anchorBottom = parentLayout.Y + ((parentLayout.Height * ClampAppPercent(element->AnchorMaxYPercent, 0, 100, 0)) / 100);
+
+            baseX = anchorLeft + ResolveAppLayoutValue(element->X, parentLayout.Width, false);
+            baseY = anchorTop + ResolveAppLayoutValue(element->Y, parentLayout.Height, false);
+            baseWidth = element->AnchorMinXPercent == element->AnchorMaxXPercent
+                ? ResolveAppLayoutValue(element->Width, parentLayout.Width, true)
+                : ((anchorRight - ResolveAppLayoutValue(element->Width, parentLayout.Width, false)) - baseX);
+            baseHeight = element->AnchorMinYPercent == element->AnchorMaxYPercent
+                ? ResolveAppLayoutValue(element->Height, parentLayout.Height, true)
+                : ((anchorBottom - ResolveAppLayoutValue(element->Height, parentLayout.Height, false)) - baseY);
+            if (baseWidth < 1) baseWidth = 1;
+            if (baseHeight < 1) baseHeight = 1;
+            if (UsesPivotedAnchor(element)) {
+                baseX -= (baseWidth * ClampAppPercent(element->PivotXPercent, 0, 100, 50)) / 100;
+                baseY -= (baseHeight * ClampAppPercent(element->PivotYPercent, 0, 100, 50)) / 100;
+            }
+            parentOpacity = parentLayout.OpacityPercent;
+        }
+    }
+
+    baseX += ResolveAppLayoutValue(element->TranslateX, baseWidth, false);
+    baseY += ResolveAppLayoutValue(element->TranslateY, baseHeight, false);
+
+    int scaleXPercent = ClampAppPercent(element->ScaleXPercent, 1, 2000, 100);
+    int scaleYPercent = ClampAppPercent(element->ScaleYPercent, 1, 2000, 100);
+    int pivotXPercent = ClampAppPercent(element->PivotXPercent, 0, 100, 50);
+    int pivotYPercent = ClampAppPercent(element->PivotYPercent, 0, 100, 50);
+    int scaledWidth = (baseWidth * scaleXPercent) / 100;
+    int scaledHeight = (baseHeight * scaleYPercent) / 100;
+    if (scaledWidth < 1) scaledWidth = 1;
+    if (scaledHeight < 1) scaledHeight = 1;
+
+    baseX -= ((scaledWidth - baseWidth) * pivotXPercent) / 100;
+    baseY -= ((scaledHeight - baseHeight) * pivotYPercent) / 100;
+
+    layout->X = baseX;
+    layout->Y = baseY;
+    layout->Width = scaledWidth;
+    layout->Height = scaledHeight;
+    layout->PivotXPercent = pivotXPercent;
+    layout->PivotYPercent = pivotYPercent;
+    layout->RotationDegrees = element->RotationDegrees;
+    layout->OpacityPercent = (parentOpacity * ClampAppPercent(element->OpacityPercent, 0, 100, 100)) / 100;
+}
+
+static bool TryResolveGridChildLayout(const AppScene* scene, const AppElement* element, ResolvedElementLayout* layout) {
+    if (scene == nullptr || element == nullptr || layout == nullptr || element->ParentId < 0) {
+        return false;
+    }
+
+    const AppElement* parent = FindAppElement(scene, (uint32_t)element->ParentId);
+    if (parent == nullptr || parent->Type != AppElementTypeGridLayoutGroup) {
+        return false;
+    }
+
+    ResolvedElementLayout parentLayout = {};
+    GetElementResolvedLayout(scene, parent, &parentLayout);
+
+    int childIndex = 0;
+    for (int index = 0; index < scene->ElementCount; index++) {
+        const AppElement* sibling = &scene->Elements[index];
+        if (sibling->ParentId != element->ParentId || (sibling->Flags & AppElementFlagVisible) == 0) {
+            continue;
+        }
+
+        if (sibling->Id == element->Id) {
             break;
         }
 
-        absoluteX += parent->X;
-        absoluteY += parent->Y;
-        currentParentId = parent->ParentId;
+        childIndex++;
     }
 
-    *x = absoluteX;
-    *y = absoluteY;
-    *width = element->Width;
-    *height = element->Height;
+    int cellWidth = ResolveAppLayoutValue(element->Width, parentLayout.Width, true);
+    int cellHeight = ResolveAppLayoutValue(element->Height, parentLayout.Height, true);
+    int spacingX = parent->GridSpacingX > 0 ? parent->GridSpacingX : 0;
+    int spacingY = parent->GridSpacingY > 0 ? parent->GridSpacingY : 0;
+    int columns = parent->GridColumns;
+    if (columns <= 0) {
+        columns = (parentLayout.Width + spacingX) / ((cellWidth + spacingX) > 0 ? (cellWidth + spacingX) : 1);
+        if (columns < 1) columns = 1;
+    }
+
+    int column = childIndex % columns;
+    int row = childIndex / columns;
+
+    int baseX = parentLayout.X + (column * (cellWidth + spacingX));
+    int baseY = parentLayout.Y + (row * (cellHeight + spacingY));
+    int parentOpacity = parentLayout.OpacityPercent;
+
+    baseX += ResolveAppLayoutValue(element->TranslateX, cellWidth, false);
+    baseY += ResolveAppLayoutValue(element->TranslateY, cellHeight, false);
+
+    int scaleXPercent = ClampAppPercent(element->ScaleXPercent, 1, 2000, 100);
+    int scaleYPercent = ClampAppPercent(element->ScaleYPercent, 1, 2000, 100);
+    int pivotXPercent = ClampAppPercent(element->PivotXPercent, 0, 100, 50);
+    int pivotYPercent = ClampAppPercent(element->PivotYPercent, 0, 100, 50);
+    int scaledWidth = (cellWidth * scaleXPercent) / 100;
+    int scaledHeight = (cellHeight * scaleYPercent) / 100;
+    if (scaledWidth < 1) scaledWidth = 1;
+    if (scaledHeight < 1) scaledHeight = 1;
+
+    baseX -= ((scaledWidth - cellWidth) * pivotXPercent) / 100;
+    baseY -= ((scaledHeight - cellHeight) * pivotYPercent) / 100;
+
+    layout->X = baseX;
+    layout->Y = baseY;
+    layout->Width = scaledWidth;
+    layout->Height = scaledHeight;
+    layout->PivotXPercent = pivotXPercent;
+    layout->PivotYPercent = pivotYPercent;
+    layout->RotationDegrees = element->RotationDegrees;
+    layout->OpacityPercent = (parentOpacity * ClampAppPercent(element->OpacityPercent, 0, 100, 100)) / 100;
+    return true;
+}
+
+static void GetElementAbsoluteBounds(const AppScene* scene, const AppElement* element, int* x, int* y, int* width, int* height) {
+    ResolvedElementLayout layout = {};
+    GetElementResolvedLayout(scene, element, &layout);
+    if (x != nullptr) *x = layout.X;
+    if (y != nullptr) *y = layout.Y;
+    if (width != nullptr) *width = layout.Width;
+    if (height != nullptr) *height = layout.Height;
 }
 
 static int HitTestElement(const AppScene* scene, int localX, int localY, uint32_t requiredFlags) {
@@ -1581,31 +2000,17 @@ static void RenderDesktopToSurface(WindowSurface* surface) {
         SurfaceDrawBMP(surface, DesktopBackground, 0, 0, surface->Width, surface->Height);
     }
 
-    int taskbarY = surface->Height - TASKBAR_HEIGHT;
-    SurfaceFillRect(surface, 0, taskbarY, surface->Width, TASKBAR_HEIGHT, TASKBAR_COLOR);
-    SurfaceFillRect(surface, 0, taskbarY, surface->Width, 2, TASKBAR_EDGE_COLOR);
-    SurfacePrint(surface, "WinOS", 16, taskbarY + 10, WINDOW_TEXT_COLOR);
-
-    if (BootAppScene.Loaded && WindowMinimized) {
-        const AppElement* root = RootWindowElement();
-        const char* buttonText = (root != nullptr && root->Text[0] != '\0') ? root->Text : "Restore App";
-        int buttonY = taskbarY + ((TASKBAR_HEIGHT - TASKBAR_APP_BUTTON_HEIGHT) / 2);
-        SurfaceFillRect(surface, TASKBAR_APP_BUTTON_X, buttonY, TASKBAR_APP_BUTTON_WIDTH, TASKBAR_APP_BUTTON_HEIGHT, 0x1E3247);
-        SurfaceDrawBorder(surface, TASKBAR_APP_BUTTON_X, buttonY, TASKBAR_APP_BUTTON_WIDTH, TASKBAR_APP_BUTTON_HEIGHT, 0x5A88B4);
-        SurfacePrint(surface, buttonText, TASKBAR_APP_BUTTON_X + 10, buttonY + 5, WINDOW_TEXT_COLOR);
-    }
-
     if (!BootAppScene.Loaded) {
-        SurfacePrint(surface, "No BOOTAPP.wdexe exported yet.", 88, taskbarY + 10, WINDOW_TEXT_MUTED_COLOR);
-        SurfacePrint(surface, "Export a boot app from WinOS-Editor to populate the desktop.", 24, 24, WINDOW_TEXT_MUTED_COLOR);
+        SurfacePrint(surface, "No BOOTAPP.wdexe exported yet.", 24, 24, WINDOW_TEXT_MUTED_COLOR);
+        SurfacePrint(surface, "Export a boot app from WinOS-Editor to populate the desktop.", 24, 44, WINDOW_TEXT_MUTED_COLOR);
     }
     else if (!BootAppScene.WindowOpen) {
-        SurfacePrint(surface, "BOOTAPP is loaded but currently closed.", 88, taskbarY + 10, WINDOW_TEXT_MUTED_COLOR);
-        SurfacePrint(surface, "Re-export or reboot to reopen the boot application window.", 24, 24, WINDOW_TEXT_MUTED_COLOR);
+        //SurfacePrint(surface, "BOOTAPP is loaded but currently closed.", 88, taskbarY + 10, WINDOW_TEXT_MUTED_COLOR);
+        //SurfacePrint(surface, "Re-export or reboot to reopen the boot application window.", 24, 24, WINDOW_TEXT_MUTED_COLOR);
     }
     else {
-        SurfacePrint(surface, "Drag marked regions. Buttons and sliders stay interactive.", 88, taskbarY + 10, WINDOW_TEXT_MUTED_COLOR);
-        SurfacePrint(surface, "App chrome comes from BOOTAPP.wdexe, not hard-coded kernel decorations.", 24, 24, WINDOW_TEXT_DIM_COLOR);
+        //SurfacePrint(surface, "Drag marked regions. Buttons and sliders stay interactive.", 88, taskbarY + 10, WINDOW_TEXT_MUTED_COLOR);
+        //SurfacePrint(surface, "App chrome comes from BOOTAPP.wdexe, not hard-coded kernel decorations.", 24, 24, WINDOW_TEXT_DIM_COLOR);
     }
 }
 
@@ -1619,8 +2024,8 @@ static void RenderDesktopSurface() {
 
 static void DrawButtonElement(const AppElement* element, int x, int y, bool pressed) {
     uint32_t background = pressed ? AdjustColor(element->BackgroundColor, -24) : element->BackgroundColor;
-    SurfaceFillRect(&AppSurface, x, y, element->Width, element->Height, background);
-    SurfaceDrawBorder(&AppSurface, x, y, element->Width, element->Height, element->BorderColor);
+    SurfaceFillRectAlpha(&AppSurface, x, y, element->Width, element->Height, background);
+    SurfaceDrawBorderAlpha(&AppSurface, x, y, element->Width, element->Height, element->BorderColor);
 
     int textWidth = 0;
     for (const char* character = element->Text; *character != '\0'; character++) {
@@ -1633,14 +2038,14 @@ static void DrawButtonElement(const AppElement* element, int x, int y, bool pres
 }
 
 static void DrawSliderElement(const AppElement* element, int x, int y, bool active) {
-    SurfaceFillRect(&AppSurface, x, y, element->Width, element->Height, element->BackgroundColor);
-    SurfaceDrawBorder(&AppSurface, x, y, element->Width, element->Height, element->BorderColor);
+    SurfaceFillRectAlpha(&AppSurface, x, y, element->Width, element->Height, element->BackgroundColor);
+    SurfaceDrawBorderAlpha(&AppSurface, x, y, element->Width, element->Height, element->BorderColor);
 
     int trackX = x + 6;
     int trackY = y + (element->Height / 2) - 3;
     int trackWidth = element->Width - 12;
     if (trackWidth < 8) trackWidth = 8;
-    SurfaceFillRect(&AppSurface, trackX, trackY, trackWidth, 6, AdjustColor(element->BackgroundColor, 18));
+    SurfaceFillRectAlpha(&AppSurface, trackX, trackY, trackWidth, 6, AdjustColor(element->BackgroundColor, 18));
 
     int range = element->MaxValue - element->MinValue;
     int knobOffset = 0;
@@ -1650,14 +2055,14 @@ static void DrawSliderElement(const AppElement* element, int x, int y, bool acti
 
     int knobX = trackX + knobOffset;
     uint32_t knobColor = active ? AdjustColor(element->ForegroundColor, 20) : element->ForegroundColor;
-    SurfaceFillRect(&AppSurface, knobX, y + 4, 12, element->Height - 8, knobColor);
-    SurfaceDrawBorder(&AppSurface, knobX, y + 4, 12, element->Height - 8, element->BorderColor);
+    SurfaceFillRectAlpha(&AppSurface, knobX, y + 4, 12, element->Height - 8, knobColor);
+    SurfaceDrawBorderAlpha(&AppSurface, knobX, y + 4, 12, element->Height - 8, element->BorderColor);
 }
 
 static void DrawTextFieldElement(const AppElement* element, int x, int y, bool focused) {
     uint32_t borderColor = focused ? AdjustColor(element->BorderColor, 24) : element->BorderColor;
-    SurfaceFillRect(&AppSurface, x, y, element->Width, element->Height, element->BackgroundColor);
-    SurfaceDrawBorder(&AppSurface, x, y, element->Width, element->Height, borderColor);
+    SurfaceFillRectAlpha(&AppSurface, x, y, element->Width, element->Height, element->BackgroundColor);
+    SurfaceDrawBorderAlpha(&AppSurface, x, y, element->Width, element->Height, borderColor);
     SurfacePrint(&AppSurface, element->Text, x + 10, y + ((element->Height - 16) / 2), element->ForegroundColor);
 
     if (focused) {
@@ -1671,8 +2076,199 @@ static void DrawTextFieldElement(const AppElement* element, int x, int y, bool f
             caretX = x + element->Width - 4;
         }
 
-        SurfaceFillRect(&AppSurface, caretX, y + 7, 2, element->Height - 14, borderColor);
+        SurfaceFillRectAlpha(&AppSurface, caretX, y + 7, 2, element->Height - 14, borderColor);
     }
+}
+
+static int CountDropdownOptions(const char* text) {
+    if (text == nullptr || text[0] == '\0') {
+        return 1;
+    }
+
+    int optionCount = 0;
+    bool inToken = false;
+    for (int index = 0; text[index] != '\0'; index++) {
+        char value = text[index];
+        if (value == '|') {
+            if (inToken) {
+                optionCount++;
+                inToken = false;
+            }
+            continue;
+        }
+
+        if (value != ' ' && value != '\t') {
+            inToken = true;
+        }
+    }
+
+    if (inToken) {
+        optionCount++;
+    }
+
+    return optionCount > 0 ? optionCount : 1;
+}
+
+static void GetDropdownOptionText(const AppElement* element, char* buffer, int capacity) {
+    if (buffer == nullptr || capacity <= 0) {
+        return;
+    }
+
+    buffer[0] = '\0';
+    if (element == nullptr || element->Text[0] == '\0') {
+        CopyText(buffer, capacity, "Option");
+        return;
+    }
+
+    int selectedIndex = element->Value;
+    int currentIndex = 0;
+    int writeIndex = 0;
+    bool hasCharacters = false;
+    bool leadingWhitespace = true;
+    for (int readIndex = 0;; readIndex++) {
+        char value = element->Text[readIndex];
+        bool atSeparator = value == '|' || value == '\0';
+        if (atSeparator) {
+            if (hasCharacters && currentIndex == selectedIndex) {
+                buffer[writeIndex] = '\0';
+                return;
+            }
+
+            if (hasCharacters) {
+                currentIndex++;
+            }
+
+            if (value == '\0') {
+                break;
+            }
+
+            writeIndex = 0;
+            hasCharacters = false;
+            leadingWhitespace = true;
+            continue;
+        }
+
+        if (currentIndex != selectedIndex) {
+            continue;
+        }
+
+        if (leadingWhitespace && (value == ' ' || value == '\t')) {
+            continue;
+        }
+
+        leadingWhitespace = false;
+        if (writeIndex < capacity - 1) {
+            buffer[writeIndex++] = value;
+        }
+        hasCharacters = true;
+    }
+
+    if (selectedIndex > 0) {
+        AppElement fallback = *element;
+        fallback.Value = 0;
+        GetDropdownOptionText(&fallback, buffer, capacity);
+        return;
+    }
+
+    CopyText(buffer, capacity, "Option");
+}
+
+static void DrawToggleElement(const AppElement* element, int x, int y, bool pressed) {
+    bool enabled = element->Value != 0;
+    uint32_t background = pressed ? AdjustColor(element->BackgroundColor, -12) : element->BackgroundColor;
+    SurfaceFillRectAlpha(&AppSurface, x, y, element->Width, element->Height, background);
+    SurfaceDrawBorderAlpha(&AppSurface, x, y, element->Width, element->Height, element->BorderColor);
+
+    int switchX = x + 8;
+    int switchY = y + ((element->Height - 18) / 2);
+    uint32_t switchColor = enabled ? element->ForegroundColor : AdjustColor(element->BorderColor, -28);
+    SurfaceFillRectAlpha(&AppSurface, switchX, switchY, 34, 18, switchColor);
+    SurfaceDrawBorderAlpha(&AppSurface, switchX, switchY, 34, 18, element->BorderColor);
+
+    int knobX = enabled ? switchX + 19 : switchX + 3;
+    SurfaceFillRectAlpha(&AppSurface, knobX, switchY + 3, 12, 12, 0xFFFFFFFF);
+    SurfaceDrawBorderAlpha(&AppSurface, knobX, switchY + 3, 12, 12, element->BorderColor);
+
+    SurfacePrint(&AppSurface, element->Text, x + 50, y + ((element->Height - 16) / 2), element->ForegroundColor);
+}
+
+static void DrawDropdownElement(const AppElement* element, int x, int y, bool pressed) {
+    uint32_t background = pressed ? AdjustColor(element->BackgroundColor, -12) : element->BackgroundColor;
+    SurfaceFillRectAlpha(&AppSurface, x, y, element->Width, element->Height, background);
+    SurfaceDrawBorderAlpha(&AppSurface, x, y, element->Width, element->Height, element->BorderColor);
+
+    char optionText[APP_TEXT_CAPACITY];
+    GetDropdownOptionText(element, optionText, APP_TEXT_CAPACITY);
+    SurfacePrint(&AppSurface, optionText, x + 10, y + ((element->Height - 16) / 2), element->ForegroundColor);
+    SurfacePrint(&AppSurface, "v", x + element->Width - 16, y + ((element->Height - 16) / 2), element->ForegroundColor);
+}
+
+static bool IsRunningAppsGrid(const AppElement* element) {
+    return element != nullptr &&
+        element->Type == AppElementTypeGridLayoutGroup &&
+        (TextEqualsIgnoreCase(element->Text, "RUNNING_APPS") ||
+            TextEqualsIgnoreCase(element->Text, "RUNNING_APP_TITLES"));
+}
+
+static void DrawRunningAppsGrid(const AppElement* element, const ResolvedElementLayout* layout) {
+    if (!IsRunningAppsGrid(element) || layout == nullptr || RunningWindowCount() <= 0) {
+        return;
+    }
+
+    int spacingX = element->GridSpacingX > 0 ? element->GridSpacingX : 6;
+    int spacingY = element->GridSpacingY > 0 ? element->GridSpacingY : 6;
+    int cellWidth = element->MinValue > 0 ? element->MinValue : 132;
+    int cellHeight = element->MaxValue > 0 ? element->MaxValue : 32;
+    int columns = element->GridColumns > 0 ? element->GridColumns : ((layout->Width + spacingX) / (cellWidth + spacingX));
+    if (columns < 1) columns = 1;
+
+    AppElement button = *element;
+    button.Type = AppElementTypeButton;
+    button.Width = cellWidth;
+    button.Height = cellHeight;
+    button.BackgroundColor = ColorWithOpacity(element->BackgroundColor, layout->OpacityPercent);
+    button.ForegroundColor = ColorWithOpacity(element->ForegroundColor, layout->OpacityPercent);
+    button.BorderColor = ColorWithOpacity(element->BorderColor, layout->OpacityPercent);
+    CopyText(button.Text, APP_TEXT_CAPACITY, CurrentAppTitle());
+
+    int column = 0;
+    int row = 0;
+    int buttonX = layout->X + (column * (cellWidth + spacingX));
+    int buttonY = layout->Y + (row * (cellHeight + spacingY));
+    DrawButtonElement(&button, buttonX, buttonY, false);
+}
+
+static bool ToggleElementValue(AppElement* element) {
+    if (element == nullptr || element->Type != AppElementTypeToggle) {
+        return false;
+    }
+
+    element->Value = element->Value == 0 ? 1 : 0;
+    DispatchEvent(element->Id, AppEventValueChanged);
+    BootAppScene.SurfaceDirty = true;
+    AddWindowDirtyRect();
+    return true;
+}
+
+static bool AdvanceDropdownValue(AppElement* element) {
+    if (element == nullptr || element->Type != AppElementTypeDropdown) {
+        return false;
+    }
+
+    int optionCount = CountDropdownOptions(element->Text);
+    if (optionCount <= 0) {
+        optionCount = 1;
+    }
+
+    element->Value++;
+    if (element->Value >= optionCount) {
+        element->Value = 0;
+    }
+
+    DispatchEvent(element->Id, AppEventValueChanged);
+    BootAppScene.SurfaceDirty = true;
+    AddWindowDirtyRect();
+    return true;
 }
 
 static void RestartSystem() {
@@ -1728,7 +2324,7 @@ static void RenderAppSurface() {
         return;
     }
 
-    SurfaceFill(&AppSurface, 0x101822);
+    SurfaceFill(&AppSurface, 0x00000000);
 
     for (int index = 0; index < BootAppScene.ElementCount; index++) {
         const AppElement* element = &BootAppScene.Elements[index];
@@ -1736,35 +2332,62 @@ static void RenderAppSurface() {
             continue;
         }
 
-        int x, y, width, height;
-        GetElementAbsoluteBounds(&BootAppScene, element, &x, &y, &width, &height);
+        ResolvedElementLayout layout = {};
+        GetElementResolvedLayout(&BootAppScene, element, &layout);
+        int x = layout.X;
+        int y = layout.Y;
+        int width = layout.Width;
+        int height = layout.Height;
+        AppElement drawElement = *element;
+        drawElement.Width = width;
+        drawElement.Height = height;
+        drawElement.BackgroundColor = ColorWithOpacity(drawElement.BackgroundColor, layout.OpacityPercent);
+        drawElement.ForegroundColor = ColorWithOpacity(drawElement.ForegroundColor, layout.OpacityPercent);
+        drawElement.BorderColor = ColorWithOpacity(drawElement.BorderColor, layout.OpacityPercent);
 
+        // Rotation is currently authored/stored and previewed in the editor.
+        // The kernel path keeps rendering stable by using the transformed bounds
+        // now, while deferring rotated rasterization to a later pass.
         switch (element->Type) {
         case AppElementTypeRootWindow:
-            SurfaceFillRect(&AppSurface, x, y, width, height, element->BackgroundColor);
-            SurfaceDrawBorder(&AppSurface, x, y, width, height, element->BorderColor);
-            break;
         case AppElementTypePanel:
-            SurfaceFillRect(&AppSurface, x, y, width, height, element->BackgroundColor);
-            SurfaceDrawBorder(&AppSurface, x, y, width, height, element->BorderColor);
+        case AppElementTypeCanvas:
+        case AppElementTypeCanvasGroup:
+        case AppElementTypeGridLayoutGroup:
+            SurfaceFillRectAlpha(&AppSurface, x, y, width, height, drawElement.BackgroundColor);
+            SurfaceDrawBorderAlpha(&AppSurface, x, y, width, height, drawElement.BorderColor);
+            if (element->Type == AppElementTypeGridLayoutGroup) {
+                DrawRunningAppsGrid(element, &layout);
+            }
             break;
         case AppElementTypeLabel:
-            SurfaceFillRect(&AppSurface, x, y, width, height, element->BackgroundColor);
-            SurfacePrint(&AppSurface, element->Text, x, y, element->ForegroundColor);
+            SurfaceFillRectAlpha(&AppSurface, x, y, width, height, drawElement.BackgroundColor);
+            SurfacePrint(&AppSurface, drawElement.Text, x, y, drawElement.ForegroundColor);
             break;
         case AppElementTypeButton:
-            DrawButtonElement(element, x, y, BootAppScene.PressedElementId == (int)element->Id);
+            DrawButtonElement(&drawElement, x, y, BootAppScene.PressedElementId == (int)element->Id);
             break;
         case AppElementTypeSlider:
-            DrawSliderElement(element, x, y, BootAppScene.CapturedElementId == (int)element->Id);
+            DrawSliderElement(&drawElement, x, y, BootAppScene.CapturedElementId == (int)element->Id);
             break;
         case AppElementTypeTextField:
-            DrawTextFieldElement(element, x, y, BootAppScene.FocusedElementId == (int)element->Id);
+            DrawTextFieldElement(&drawElement, x, y, BootAppScene.FocusedElementId == (int)element->Id);
+            break;
+        case AppElementTypeToggle:
+            DrawToggleElement(&drawElement, x, y, BootAppScene.PressedElementId == (int)element->Id);
+            break;
+        case AppElementTypeDropdown:
+            DrawDropdownElement(&drawElement, x, y, BootAppScene.PressedElementId == (int)element->Id);
             break;
         case AppElementTypeImage:
-            SurfaceFillRect(&AppSurface, x, y, width, height, element->BackgroundColor);
-            SurfaceDrawBorder(&AppSurface, x, y, width, height, element->BorderColor);
-            SurfaceDrawBMP(&AppSurface, element->AssetAddress, x, y, width, height);
+            SurfaceFillRectAlpha(&AppSurface, x, y, width, height, drawElement.BackgroundColor);
+            SurfaceDrawBorderAlpha(&AppSurface, x, y, width, height, drawElement.BorderColor);
+            if (AssetLooksLikeGif(drawElement.AssetAddress)) {
+                SurfaceDrawGif(&AppSurface, &drawElement, x, y, width, height);
+            }
+            else {
+                SurfaceDrawBMP(&AppSurface, drawElement.AssetAddress, x, y, width, height);
+            }
             break;
         default:
             break;
@@ -1791,8 +2414,37 @@ static bool BuildSystemStateText(const char* stateKey, char* buffer, int capacit
         return true;
     }
 
+    if (TextEqualsIgnoreCase(stateKey, "CURRENT_APP_TITLE")) {
+        CopyText(buffer, capacity, CurrentAppTitle());
+        return true;
+    }
+
     if (TextEqualsIgnoreCase(stateKey, "APP_COUNT")) {
         IntToText(AppPackageCount, buffer, capacity);
+        return true;
+    }
+
+    if (TextEqualsIgnoreCase(stateKey, "DISCOVERED_APPS")) {
+        BuildDiscoveredAppsText(buffer, capacity);
+        return true;
+    }
+
+    if (TextEqualsIgnoreCase(stateKey, "RUNNING_APPS")) {
+        BuildRunningAppsText(buffer, capacity);
+        return true;
+    }
+
+    if (TextEqualsIgnoreCase(stateKey, "RUNNING_APP_TITLES")) {
+        BuildRunningAppsText(buffer, capacity);
+        return true;
+    }
+
+    if (TryBuildRunningAppSlotText(stateKey, buffer, capacity)) {
+        return true;
+    }
+
+    if (TextEqualsIgnoreCase(stateKey, "RUNNING_WINDOW_COUNT")) {
+        IntToText(RunningWindowCount(), buffer, capacity);
         return true;
     }
 
@@ -1807,6 +2459,25 @@ static bool BuildSystemStateText(const char* stateKey, char* buffer, int capacit
             CopyText(buffer, capacity, "Windowed");
         }
 
+        return true;
+    }
+
+    if (TextEqualsIgnoreCase(stateKey, "WINDOW_FRAME_STYLE")) {
+        CopyText(buffer, capacity, AppHasWindowFrame() ? "Framed" : "Borderless");
+        return true;
+    }
+
+    if (TextEqualsIgnoreCase(stateKey, "WINDOW_TOPMOST")) {
+        CopyText(buffer, capacity, AppAlwaysOnTop() ? "True" : "False");
+        return true;
+    }
+
+    if (TextEqualsIgnoreCase(stateKey, "WORKAREA_SIZE")) {
+        IntToText((int)DesktopConfig->Width - (DESKTOP_MARGIN * 2), buffer, capacity);
+        AppendText(buffer, capacity, "x");
+        char heightBuffer[16];
+        IntToText(WorkAreaHeight() - DESKTOP_MARGIN, heightBuffer, 16);
+        AppendText(buffer, capacity, heightBuffer);
         return true;
     }
 
@@ -1896,6 +2567,7 @@ static bool OpenAppByAlias(const char* packageAlias) {
     }
 
     BootAppScene = AppLoadBuffer;
+    ResetGifAnimations();
     WindowDragging = false;
     WindowResizing = false;
     PreviousLeftDown = false;
@@ -1905,10 +2577,7 @@ static bool OpenAppByAlias(const char* packageAlias) {
     WindowMinimized = false;
 
     RenderAppSurface();
-    WindowWidth = BootAppScene.CanvasWidth;
-    WindowHeight = BootAppScene.CanvasHeight;
-    WindowX = ((int)DesktopConfig->Width - BootAppScene.CanvasWidth) / 2;
-    WindowY = ((WorkAreaHeight() - BootAppScene.CanvasHeight) / 2);
+    ApplyInitialWindowBoundsFromRoot();
     ClampWindowToDesktop();
     SaveRestoredWindowBounds();
     SetCurrentAppAlias(packageAlias);
@@ -1920,10 +2589,9 @@ static bool OpenAppByAlias(const char* packageAlias) {
 
 static void CopyBackBufferRectToFront(const DirtyRect& rect) {
     for (int y = rect.Y; y < rect.Y + rect.Height; y++) {
-        for (int x = rect.X; x < rect.X + rect.Width; x++) {
-            uint32_t pixel = DesktopConfig->BackBuffer[x + (y * DesktopConfig->PixelsPerScanLine)];
-            DesktopConfig->BaseAddress[x + (y * DesktopConfig->PixelsPerScanLine)] = pixel;
-        }
+        uint32_t* destination = DesktopConfig->BaseAddress + rect.X + (y * DesktopConfig->PixelsPerScanLine);
+        uint32_t* source = DesktopConfig->BackBuffer + rect.X + (y * DesktopConfig->PixelsPerScanLine);
+        __movsd((unsigned long*)destination, (unsigned long*)source, (size_t)rect.Width);
     }
 }
 
@@ -1948,19 +2616,21 @@ static void CompositeAppWindowToSurface(WindowSurface* surface, const DirtyRect*
 
     int windowWidth = WindowDisplayWidth();
     int windowHeight = WindowDisplayHeight();
-    int shadowX = WindowX + WINDOW_SHADOW_SIZE;
-    int shadowY = WindowY + WINDOW_SHADOW_SIZE;
-    int shadowRight = shadowX + windowWidth;
-    int shadowBottom = shadowY + windowHeight;
+    if (AppHasWindowFrame()) {
+        int shadowX = WindowX + WINDOW_SHADOW_SIZE;
+        int shadowY = WindowY + WINDOW_SHADOW_SIZE;
+        int shadowRight = shadowX + windowWidth;
+        int shadowBottom = shadowY + windowHeight;
 
-    int shadowStartX = shadowX > clipLeft ? shadowX : clipLeft;
-    int shadowStartY = shadowY > clipTop ? shadowY : clipTop;
-    int shadowEndX = shadowRight < clipRight ? shadowRight : clipRight;
-    int shadowEndY = shadowBottom < clipBottom ? shadowBottom : clipBottom;
+        int shadowStartX = shadowX > clipLeft ? shadowX : clipLeft;
+        int shadowStartY = shadowY > clipTop ? shadowY : clipTop;
+        int shadowEndX = shadowRight < clipRight ? shadowRight : clipRight;
+        int shadowEndY = shadowBottom < clipBottom ? shadowBottom : clipBottom;
 
-    for (int y = shadowStartY; y < shadowEndY; y++) {
-        for (int x = shadowStartX; x < shadowEndX; x++) {
-            surface->Pixels[x + (y * surface->Stride)] = WINDOW_SHADOW_COLOR;
+        for (int y = shadowStartY; y < shadowEndY; y++) {
+            for (int x = shadowStartX; x < shadowEndX; x++) {
+                surface->Pixels[x + (y * surface->Stride)] = WINDOW_SHADOW_COLOR;
+            }
         }
     }
 
@@ -1977,8 +2647,9 @@ static void CompositeAppWindowToSurface(WindowSurface* surface, const DirtyRect*
         for (int x = copyStartX; x < copyEndX; x++) {
             int sourceX = ((x - WindowX) * AppSurface.Width) / windowWidth;
             sourceX = ClampInt(sourceX, 0, AppSurface.Width - 1);
-            surface->Pixels[x + (y * surface->Stride)] =
-                AppSurface.Pixels[sourceX + (sourceY * AppSurface.Stride)];
+            uint32_t appPixel = AppSurface.Pixels[sourceX + (sourceY * AppSurface.Stride)];
+            uint32_t* destination = &surface->Pixels[x + (y * surface->Stride)];
+            *destination = BlendAppPixelOver(appPixel, *destination) & 0x00FFFFFF;
         }
     }
 }
@@ -1999,10 +2670,9 @@ static void ComposeDirtyRect(const DirtyRect& rect) {
     }
 
     for (int y = rect.Y; y < rect.Y + rect.Height; y++) {
-        for (int x = rect.X; x < rect.X + rect.Width; x++) {
-            DesktopConfig->BackBuffer[x + (y * DesktopConfig->PixelsPerScanLine)] =
-                DesktopSurface.Pixels[x + (y * DesktopSurface.Stride)];
-        }
+        uint32_t* destination = DesktopConfig->BackBuffer + rect.X + (y * DesktopConfig->PixelsPerScanLine);
+        uint32_t* source = DesktopSurface.Pixels + rect.X + (y * DesktopSurface.Stride);
+        __movsd((unsigned long*)destination, (unsigned long*)source, (size_t)rect.Width);
     }
 
     WindowSurface backBufferSurface = CreateBackBufferSurface();
@@ -2133,8 +2803,25 @@ static void ApplyBinding(const AppElement* sourceElement, const AppBinding* bind
         RestartSystem();
         break;
     case AppActionLaunchApp:
-        OpenAppByAlias(binding->StringValue);
+    {
+        char alias[APP_ASSET_ALIAS_CAPACITY];
+        if (ResolveAppAliasFromText(binding->StringValue, alias, APP_ASSET_ALIAS_CAPACITY)) {
+            OpenAppByAlias(alias);
+        }
         break;
+    }
+    case AppActionLaunchAppFromSourceText:
+    {
+        if (sourceElement == nullptr || sourceElement->Text[0] == '\0' || TextEqualsIgnoreCase(sourceElement->Text, "NONE")) {
+            break;
+        }
+
+        char alias[APP_ASSET_ALIAS_CAPACITY];
+        if (ResolveAppAliasFromText(sourceElement->Text, alias, APP_ASSET_ALIAS_CAPACITY)) {
+            OpenAppByAlias(alias);
+        }
+        break;
+    }
     case AppActionPlayTone:
         PlayTone(binding->IntValue != 0 ? binding->IntValue : 880, 120);
         break;
@@ -2175,6 +2862,43 @@ static void DispatchEvent(uint32_t sourceElementId, uint32_t eventType) {
             ApplyBinding(sourceElement, &BootAppScene.Bindings[bindingIndex]);
         }
     }
+}
+
+static void DispatchUpdateEvents() {
+    if (!BootAppScene.Loaded || !BootAppScene.WindowOpen) {
+        return;
+    }
+
+    for (int eventIndex = 0; eventIndex < BootAppScene.EventCount; eventIndex++) {
+        const AppEvent* appEvent = &BootAppScene.Events[eventIndex];
+        if (appEvent->EventType != AppEventUpdate) {
+            continue;
+        }
+
+        const AppElement* sourceElement = FindAppElement(&BootAppScene, appEvent->SourceElementId);
+        for (uint32_t bindingOffset = 0; bindingOffset < appEvent->BindingCount; bindingOffset++) {
+            uint32_t bindingIndex = appEvent->FirstBindingIndex + bindingOffset;
+            if (bindingIndex >= (uint32_t)BootAppScene.BindingCount) {
+                break;
+            }
+
+            ApplyBinding(sourceElement, &BootAppScene.Bindings[bindingIndex]);
+        }
+    }
+}
+
+static bool HasUpdateEvents() {
+    if (!BootAppScene.Loaded || !BootAppScene.WindowOpen) {
+        return false;
+    }
+
+    for (int eventIndex = 0; eventIndex < BootAppScene.EventCount; eventIndex++) {
+        if (BootAppScene.Events[eventIndex].EventType == AppEventUpdate) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 static bool UpdateSliderValue(AppElement* sliderElement, int localMouseX) {
@@ -2239,6 +2963,7 @@ void WindowManagerInit(BOOT_CONFIG* config) {
     ResizeOriginHeight = 0;
     LastRenderedSecond = -1;
     CurrentAppAlias[0] = '\0';
+    ResetGifAnimations();
 
     if (DesktopConfig == nullptr) {
         return;
@@ -2250,15 +2975,13 @@ void WindowManagerInit(BOOT_CONFIG* config) {
     CursorY = (int)DesktopConfig->Height / 2;
 
     LoadCursorMetadata();
+    CalibrateTsc();
     DiscoverAppPackages();
     LoadBootAppScene(DesktopConfig, &BootAppScene);
 
     if (BootAppScene.Loaded) {
         RenderAppSurface();
-        WindowWidth = BootAppScene.CanvasWidth;
-        WindowHeight = BootAppScene.CanvasHeight;
-        WindowX = ((int)DesktopConfig->Width - BootAppScene.CanvasWidth) / 2;
-        WindowY = ((WorkAreaHeight() - BootAppScene.CanvasHeight) / 2);
+        ApplyInitialWindowBoundsFromRoot();
         ClampWindowToDesktop();
         SaveRestoredWindowBounds();
         SetCurrentAppAlias("BOOTAPP");
@@ -2282,13 +3005,6 @@ void WindowManagerHandleMouseState(int mouseX, int mouseY, bool leftDown) {
     CursorY = mouseY;
 
     if (leftDown && !PreviousLeftDown) {
-        if (WindowMinimized &&
-            PointInRect(mouseX, mouseY, TASKBAR_APP_BUTTON_X, TaskbarButtonY(), TASKBAR_APP_BUTTON_WIDTH, TASKBAR_APP_BUTTON_HEIGHT)) {
-            RestoreWindowState();
-            PreviousLeftDown = leftDown;
-            return;
-        }
-
         if (AppWindowVisible() &&
             PointInRect(mouseX, mouseY, WindowX, WindowY, WindowDisplayWidth(), WindowDisplayHeight())) {
             BootAppScene.FocusedElementId = (int)BootAppScene.RootElementId;
@@ -2323,7 +3039,7 @@ void WindowManagerHandleMouseState(int mouseX, int mouseY, bool leftDown) {
                     }
                     DispatchEvent(target->Id, AppEventPointerDown);
 
-                    if (target->Type == AppElementTypeButton) {
+                    if (target->Type == AppElementTypeButton || target->Type == AppElementTypeToggle || target->Type == AppElementTypeDropdown) {
                         BootAppScene.PressedElementId = (int)target->Id;
                         BootAppScene.SurfaceDirty = true;
                         AddWindowDirtyRect();
@@ -2369,6 +3085,12 @@ void WindowManagerHandleMouseState(int mouseX, int mouseY, bool leftDown) {
                 int x, y, width, height;
                 GetElementAbsoluteBounds(&BootAppScene, pressedElement, &x, &y, &width, &height);
                 if (PointInRect(localX, localY, x, y, width, height)) {
+                    if (pressedElement->Type == AppElementTypeToggle) {
+                        ToggleElementValue(pressedElement);
+                    }
+                    else if (pressedElement->Type == AppElementTypeDropdown) {
+                        AdvanceDropdownValue(pressedElement);
+                    }
                     DispatchEvent((uint32_t)pressedId, AppEventClick);
                 }
             }
@@ -2383,8 +3105,6 @@ void WindowManagerHandleMouseState(int mouseX, int mouseY, bool leftDown) {
 
         WindowWidth = ResizeOriginWidth + (mouseX - ResizeOriginX);
         WindowHeight = ResizeOriginHeight + (mouseY - ResizeOriginY);
-        if (WindowWidth < MIN_WINDOW_WIDTH) WindowWidth = MIN_WINDOW_WIDTH;
-        if (WindowHeight < MIN_WINDOW_HEIGHT) WindowHeight = MIN_WINDOW_HEIGHT;
         WindowMaximized = false;
         ClampWindowToDesktop();
         SaveRestoredWindowBounds();
@@ -2471,21 +3191,61 @@ void WindowManagerTick() {
         return;
     }
 
+    DispatchUpdateEvents();
+
+    uint64_t nowTicks = __rdtsc();
+    bool animationUpdated = false;
+    for (int animationIndex = 0; animationIndex < MAX_GIF_ANIMATIONS; animationIndex++) {
+        GifAnimationState* state = &GifAnimations[animationIndex];
+        if (!state->Active || !state->Valid || !state->Animated || state->FrameCount <= 1) {
+            continue;
+        }
+
+        if (nowTicks < state->NextFrameTicks) {
+            continue;
+        }
+
+        AppElement* element = FindAppElement(&BootAppScene, state->ElementId);
+        if (element == nullptr || element->AssetAddress != state->AssetAddress) {
+            state->Active = false;
+            continue;
+        }
+
+        ASSET_ENTRY* entry = GetAssetEntry(element->AssetAlias, DesktopConfig);
+        if (entry == nullptr) {
+            state->Active = false;
+            continue;
+        }
+
+        state->CurrentFrame = (state->CurrentFrame + 1) % state->FrameCount;
+        if (!RebuildGifAnimationState(state, entry)) {
+            state->Active = false;
+            continue;
+        }
+
+        state->NextFrameTicks = nowTicks + ((uint64_t)GetGifFrameDelayMs(&state->Frames[state->CurrentFrame]) * TicksPerMillisecond);
+        animationUpdated = true;
+    }
+
+    if (animationUpdated && BootAppScene.WindowOpen) {
+        BootAppScene.SurfaceDirty = true;
+        AddWindowDirtyRect();
+    }
+
     int hour = 0;
     int minute = 0;
     int second = 0;
-    if (!ReadRtcTime(&hour, &minute, &second)) {
-        return;
-    }
-
-    if (second != LastRenderedSecond) {
+    if (ReadRtcTime(&hour, &minute, &second) && second != LastRenderedSecond) {
         LastRenderedSecond = second;
         UpdateSystemStateBindings();
     }
 }
 
 bool WindowManagerNeedsRedraw() {
-    return DirtyRectCount > 0 || CursorPresentNeeded || (BootAppScene.WindowOpen && BootAppScene.SurfaceDirty);
+    return DirtyRectCount > 0 ||
+        CursorPresentNeeded ||
+        (BootAppScene.WindowOpen && BootAppScene.SurfaceDirty) ||
+        HasUpdateEvents();
 }
 
 void WindowManagerRender() {

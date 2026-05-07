@@ -1,0 +1,48 @@
+this is the plan for the base model of WinOS.
+
+in the efi side;
+
+- index.wfs which loads files according to given locations. (done, add type check too, for reasons you can understand, continue reading.)
+- shows (or fades in?) the WinOS logo at boot and shows (or fades in? v2.0) an animated throbber animation OVER the logo, ignoring alpha pixels to avoid overwriting the logo (font file optimization like in windows?)
+- ttf font loader (its time to upgrade :D)
+
+in the kernel side;
+
+- window manager (partially done)
+- basic acpi call support (shut down, restart, sleep)
+- basic usb keyboard and mouse support (we dont literally need it rn, but my hardware is ass so i should use externals)
+- expose throbber from efi (and make it in such a way that the kernel continues to run the throbber from the same frame (continuity) until a window is initialized, i have more plans, will mention later)
+- multiple window support (a small dwm)
+
+in the editor side;
+
+- image renderer (done, maybe also add radial and linear fill amount like in unity image)
+- animated image renderer (gif or whatever)
+- basic audio support
+- close, minimize (just disappears for now, until the user clicks on the corresponding app button on the taskbar), maximize (done, tweak it to change the size (or not) of the elements)
+- on runtime translation (pivot + x, y, or whatever), rotation (hard?), scaling, pivots (left, top etc.), padding (for sub grid?) of window elements (a basic animator)
+- animator eases (ease spring and ease in/out etc, i may only use these so make these first)
+- option to change window init position, if it is draggable (done), size (eg, 25% (of width or height), 100px etc.)
+- sub grid (to make things easier by locking elements like unity's grid layout group, so it wont trash us on window resize)
+- alpha blending for images, windows or whatever
+- basic blur (only do if it is easy enough for you)
+- ability to sign and encrypt apps from the editor, to not manipulate criticals like the esp apps and others (base boot apps or sht) ["All ESP apps will be signed with a secret key (only accessible to me) for security and anti manipulation because the project is open-source"]
+- ability to reference indexed files (eg, setting it to BACKGROUND, it will try to load BACKGROUND from the index.wfs)
+- text (done), slider (done), input field (done), dropdown, button (done), toggle
+- setting for always on top (useful for system overlays)
+- minimum window size or ratio (like windows apps)
+- ability to change values and add elements on running user/system apps (useful for a taskbar and task manager)
+- multiple subwindow support for one app
+
+NB; folder structure for ESP apps; VirtualDrive/app/{appName}/resources/ (resources local to this app)
+							     /main.wdexe (activity launched on app launch)
+							     /{activityName}.wdexe (other activities)
+it is the same for user apps, but not now.
+
+optimizations;
+
+- move rendering to the gpu (28% cpu by just dragging a window lmao)
+- VSync?
+- make the editor entries dynamic (show literal variables, other than int value, string value etc.)
+- split the scripts in such a way that i can read it (and put some comments on what we are doing too :)
+- remove the current taskbar, i plan to make one.

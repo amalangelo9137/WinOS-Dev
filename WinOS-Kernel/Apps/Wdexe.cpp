@@ -22,7 +22,7 @@ struct WdexeHeader {
     uint32_t StringOffset;
 };
 
-struct WdexeElementRecord {
+struct WdexeElementRecordV1 {
     uint32_t Id;
     int32_t ParentId;
     uint32_t Type;
@@ -31,6 +31,69 @@ struct WdexeElementRecord {
     int32_t Y;
     int32_t Width;
     int32_t Height;
+    int32_t ZIndex;
+    uint32_t BackgroundColor;
+    uint32_t ForegroundColor;
+    uint32_t BorderColor;
+    int32_t Value;
+    int32_t MinValue;
+    int32_t MaxValue;
+    uint32_t TextOffset;
+    uint32_t AssetIndex;
+};
+
+struct WdexeElementRecordV2 {
+    uint32_t Id;
+    int32_t ParentId;
+    uint32_t Type;
+    uint32_t Flags;
+    int32_t X;
+    int32_t Y;
+    int32_t Width;
+    int32_t Height;
+    int32_t TranslateX;
+    int32_t TranslateY;
+    int32_t ScaleXPercent;
+    int32_t ScaleYPercent;
+    int32_t PivotXPercent;
+    int32_t PivotYPercent;
+    int32_t RotationDegrees;
+    int32_t OpacityPercent;
+    int32_t ZIndex;
+    uint32_t BackgroundColor;
+    uint32_t ForegroundColor;
+    uint32_t BorderColor;
+    int32_t Value;
+    int32_t MinValue;
+    int32_t MaxValue;
+    uint32_t TextOffset;
+    uint32_t AssetIndex;
+};
+
+struct WdexeElementRecordV3 {
+    uint32_t Id;
+    int32_t ParentId;
+    uint32_t Type;
+    uint32_t Flags;
+    int32_t X;
+    int32_t Y;
+    int32_t Width;
+    int32_t Height;
+    int32_t AnchorMinXPercent;
+    int32_t AnchorMinYPercent;
+    int32_t AnchorMaxXPercent;
+    int32_t AnchorMaxYPercent;
+    int32_t TranslateX;
+    int32_t TranslateY;
+    int32_t ScaleXPercent;
+    int32_t ScaleYPercent;
+    int32_t PivotXPercent;
+    int32_t PivotYPercent;
+    int32_t RotationDegrees;
+    int32_t OpacityPercent;
+    int32_t GridColumns;
+    int32_t GridSpacingX;
+    int32_t GridSpacingY;
     int32_t ZIndex;
     uint32_t BackgroundColor;
     uint32_t ForegroundColor;
@@ -113,6 +176,21 @@ static void ResetScene(AppScene* scene) {
         scene->Elements[index].Y = 0;
         scene->Elements[index].Width = 0;
         scene->Elements[index].Height = 0;
+        scene->Elements[index].AnchorMinXPercent = 0;
+        scene->Elements[index].AnchorMinYPercent = 0;
+        scene->Elements[index].AnchorMaxXPercent = 0;
+        scene->Elements[index].AnchorMaxYPercent = 0;
+        scene->Elements[index].TranslateX = 0;
+        scene->Elements[index].TranslateY = 0;
+        scene->Elements[index].ScaleXPercent = 100;
+        scene->Elements[index].ScaleYPercent = 100;
+        scene->Elements[index].PivotXPercent = 50;
+        scene->Elements[index].PivotYPercent = 50;
+        scene->Elements[index].RotationDegrees = 0;
+        scene->Elements[index].OpacityPercent = 100;
+        scene->Elements[index].GridColumns = 0;
+        scene->Elements[index].GridSpacingX = 6;
+        scene->Elements[index].GridSpacingY = 6;
         scene->Elements[index].ZIndex = 0;
         scene->Elements[index].BackgroundColor = 0;
         scene->Elements[index].ForegroundColor = 0;
@@ -218,9 +296,13 @@ bool LoadAppScene(BOOT_CONFIG* config, const char* packageAlias, AppScene* scene
         return false;
     }
 
-    if (header->Version != 1 || header->HeaderSize < sizeof(WdexeHeader)) {
+    if ((header->Version != 1 && header->Version != 2 && header->Version != 3) || header->HeaderSize < sizeof(WdexeHeader)) {
         return false;
     }
+
+    uint32_t elementRecordSize =
+        header->Version >= 3 ? sizeof(WdexeElementRecordV3) :
+        (header->Version >= 2 ? sizeof(WdexeElementRecordV2) : sizeof(WdexeElementRecordV1));
 
     if (header->ElementCount > APP_MAX_ELEMENTS ||
         header->EventCount > APP_MAX_EVENTS ||
@@ -229,7 +311,7 @@ bool LoadAppScene(BOOT_CONFIG* config, const char* packageAlias, AppScene* scene
         return false;
     }
 
-    if (!SectionFits(header->ElementOffset, header->ElementCount * sizeof(WdexeElementRecord), package->Size) ||
+    if (!SectionFits(header->ElementOffset, header->ElementCount * elementRecordSize, package->Size) ||
         !SectionFits(header->EventOffset, header->EventCount * sizeof(WdexeEventRecord), package->Size) ||
         !SectionFits(header->BindingOffset, header->BindingCount * sizeof(WdexeBindingRecord), package->Size) ||
         !SectionFits(header->AssetOffset, header->AssetCount * sizeof(WdexeAssetRecord), package->Size) ||
@@ -243,34 +325,127 @@ bool LoadAppScene(BOOT_CONFIG* config, const char* packageAlias, AppScene* scene
         CopyText(scene->AssetAliases[assetIndex], APP_ASSET_ALIAS_CAPACITY, alias);
     }
 
-    const WdexeElementRecord* elementRecords = (const WdexeElementRecord*)(packageBytes + header->ElementOffset);
     for (uint32_t elementIndex = 0; elementIndex < header->ElementCount; elementIndex++) {
-        const WdexeElementRecord* source = &elementRecords[elementIndex];
         AppElement* destination = &scene->Elements[elementIndex];
 
-        destination->Id = source->Id;
-        destination->ParentId = source->ParentId;
-        destination->Type = source->Type;
-        destination->Flags = source->Flags;
-        destination->X = source->X;
-        destination->Y = source->Y;
-        destination->Width = source->Width;
-        destination->Height = source->Height;
-        destination->ZIndex = source->ZIndex;
-        destination->BackgroundColor = source->BackgroundColor;
-        destination->ForegroundColor = source->ForegroundColor;
-        destination->BorderColor = source->BorderColor;
-        destination->Value = source->Value;
-        destination->MinValue = source->MinValue;
-        destination->MaxValue = source->MaxValue;
+        const uint8_t* elementBase = packageBytes + header->ElementOffset + (elementIndex * elementRecordSize);
+        uint32_t textOffset = INVALID_OFFSET;
+        uint32_t assetIndex = INVALID_ASSET_INDEX;
+
+        if (header->Version >= 3) {
+            const WdexeElementRecordV3* source = (const WdexeElementRecordV3*)elementBase;
+            destination->Id = source->Id;
+            destination->ParentId = source->ParentId;
+            destination->Type = source->Type;
+            destination->Flags = source->Flags;
+            destination->X = source->X;
+            destination->Y = source->Y;
+            destination->Width = source->Width;
+            destination->Height = source->Height;
+            destination->AnchorMinXPercent = source->AnchorMinXPercent;
+            destination->AnchorMinYPercent = source->AnchorMinYPercent;
+            destination->AnchorMaxXPercent = source->AnchorMaxXPercent;
+            destination->AnchorMaxYPercent = source->AnchorMaxYPercent;
+            destination->TranslateX = source->TranslateX;
+            destination->TranslateY = source->TranslateY;
+            destination->ScaleXPercent = source->ScaleXPercent;
+            destination->ScaleYPercent = source->ScaleYPercent;
+            destination->PivotXPercent = source->PivotXPercent;
+            destination->PivotYPercent = source->PivotYPercent;
+            destination->RotationDegrees = source->RotationDegrees;
+            destination->OpacityPercent = source->OpacityPercent;
+            destination->GridColumns = source->GridColumns;
+            destination->GridSpacingX = source->GridSpacingX;
+            destination->GridSpacingY = source->GridSpacingY;
+            destination->ZIndex = source->ZIndex;
+            destination->BackgroundColor = source->BackgroundColor;
+            destination->ForegroundColor = source->ForegroundColor;
+            destination->BorderColor = source->BorderColor;
+            destination->Value = source->Value;
+            destination->MinValue = source->MinValue;
+            destination->MaxValue = source->MaxValue;
+            textOffset = source->TextOffset;
+            assetIndex = source->AssetIndex;
+        }
+        else if (header->Version >= 2) {
+            const WdexeElementRecordV2* source = (const WdexeElementRecordV2*)elementBase;
+            destination->Id = source->Id;
+            destination->ParentId = source->ParentId;
+            destination->Type = source->Type;
+            destination->Flags = source->Flags;
+            destination->X = source->X;
+            destination->Y = source->Y;
+            destination->Width = source->Width;
+            destination->Height = source->Height;
+            destination->AnchorMinXPercent = 0;
+            destination->AnchorMinYPercent = 0;
+            destination->AnchorMaxXPercent = 0;
+            destination->AnchorMaxYPercent = 0;
+            destination->TranslateX = source->TranslateX;
+            destination->TranslateY = source->TranslateY;
+            destination->ScaleXPercent = source->ScaleXPercent;
+            destination->ScaleYPercent = source->ScaleYPercent;
+            destination->PivotXPercent = source->PivotXPercent;
+            destination->PivotYPercent = source->PivotYPercent;
+            destination->RotationDegrees = source->RotationDegrees;
+            destination->OpacityPercent = source->OpacityPercent;
+            destination->GridColumns = 0;
+            destination->GridSpacingX = 6;
+            destination->GridSpacingY = 6;
+            destination->ZIndex = source->ZIndex;
+            destination->BackgroundColor = source->BackgroundColor;
+            destination->ForegroundColor = source->ForegroundColor;
+            destination->BorderColor = source->BorderColor;
+            destination->Value = source->Value;
+            destination->MinValue = source->MinValue;
+            destination->MaxValue = source->MaxValue;
+            textOffset = source->TextOffset;
+            assetIndex = source->AssetIndex;
+        }
+        else {
+            const WdexeElementRecordV1* source = (const WdexeElementRecordV1*)elementBase;
+            destination->Id = source->Id;
+            destination->ParentId = source->ParentId;
+            destination->Type = source->Type;
+            destination->Flags = source->Flags;
+            destination->X = source->X;
+            destination->Y = source->Y;
+            destination->Width = source->Width;
+            destination->Height = source->Height;
+            destination->AnchorMinXPercent = 0;
+            destination->AnchorMinYPercent = 0;
+            destination->AnchorMaxXPercent = 0;
+            destination->AnchorMaxYPercent = 0;
+            destination->TranslateX = 0;
+            destination->TranslateY = 0;
+            destination->ScaleXPercent = 100;
+            destination->ScaleYPercent = 100;
+            destination->PivotXPercent = 50;
+            destination->PivotYPercent = 50;
+            destination->RotationDegrees = 0;
+            destination->OpacityPercent = 100;
+            destination->GridColumns = 0;
+            destination->GridSpacingX = 6;
+            destination->GridSpacingY = 6;
+            destination->ZIndex = source->ZIndex;
+            destination->BackgroundColor = source->BackgroundColor;
+            destination->ForegroundColor = source->ForegroundColor;
+            destination->BorderColor = source->BorderColor;
+            destination->Value = source->Value;
+            destination->MinValue = source->MinValue;
+            destination->MaxValue = source->MaxValue;
+            textOffset = source->TextOffset;
+            assetIndex = source->AssetIndex;
+        }
+
         destination->AssetAddress = nullptr;
 
-        const char* text = ResolveString(packageBytes, header, source->TextOffset, package->Size);
+        const char* text = ResolveString(packageBytes, header, textOffset, package->Size);
         CopyText(destination->Text, APP_TEXT_CAPACITY, text);
 
         destination->AssetAlias[0] = '\0';
-        if (source->AssetIndex != INVALID_ASSET_INDEX && source->AssetIndex < header->AssetCount) {
-            CopyText(destination->AssetAlias, APP_ASSET_ALIAS_CAPACITY, scene->AssetAliases[source->AssetIndex]);
+        if (assetIndex != INVALID_ASSET_INDEX && assetIndex < header->AssetCount) {
+            CopyText(destination->AssetAlias, APP_ASSET_ALIAS_CAPACITY, scene->AssetAliases[assetIndex]);
             destination->AssetAddress = GetAsset(destination->AssetAlias, config);
         }
     }

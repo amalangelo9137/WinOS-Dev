@@ -74,9 +74,6 @@
     <ClInclude Include="InitFS\Assets.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="Rendering\Window.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
     <ClInclude Include="Rendering\WindowManager.h">
       <Filter>Header Files</Filter>
     </ClInclude>

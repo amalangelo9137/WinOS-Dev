@@ -1,0 +1,13 @@
+for 1 May 2026
+
+- add negative percentage support wherever applicable.
+- select all on text box on click for easier value editing.
+- implement the scroll value change, like when we scroll or click and drag sideways on the label, it changes the value :)
+- add support to set window size and position according to the display resolution itself (percentage support for window height, width, position etc.).
+- add support for the opacity of panels to affect windows so it wont just turn black, it takes the bg (whether there is a window, it renders it and sht... just make it transparent according to the value, best for overlays).
+- ask codex how to implement a working grid layout group with buttons that dynamically fill according to running apps and their titles (NOT appids like BOOTAPP, i mean WinOS Boot app or whatever is the app title, and also, buttons according to running apps, not fixed 8 slots. you can address that gradually.).
+- fix pivoting issues (on centering/pivoting, the image/element starts translation from top left, not center. but on top left, it should be starting from top left.... get it?).
+- why are there two translates (one under the transform label and one above it...)?
+- the update event ain't working vro 💔
+- add pivoting for the literal window, just like element pivoting.
+- launch app from source text is broken. (the whole app detection thing is cooked. address that.)

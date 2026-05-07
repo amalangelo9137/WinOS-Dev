@@ -2,11 +2,20 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+typedef enum {
+    AssetTypeUnknown = 0,
+    AssetTypeBitmap = 1,
+    AssetTypeGif = 2,
+    AssetTypeAppPackage = 3,
+    AssetTypePsfFont = 4,
+} ASSET_TYPE;
+
 // Represents a single file loaded into RAM by the EFI Index
 typedef struct {
     char     Name[32];
     void* Address;
     uint32_t Size;
+    uint32_t Type;
 } ASSET_ENTRY;
 
 typedef struct {
