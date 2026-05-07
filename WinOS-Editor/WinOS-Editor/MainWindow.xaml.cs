@@ -1,12 +1,14 @@
-using System;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
 using Microsoft.Win32;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 
 namespace WinOS_Editor
 {
@@ -16,7 +18,13 @@ namespace WinOS_Editor
         private AppElementDefinition? _selectedElement;
         private AppEventDefinition? _selectedEvent;
         private AppBindingDefinition? _selectedBinding;
-        private string _statusMessage = "Ready to author and export the WinOS app package.";
+        private string _statusMessage = "WinOS-Editor : Application init success!";
+        private readonly List<DispatcherTimer> _previewTimers = new();
+        private readonly string? _solutionRoot;
+        private TextBox? _dragValueTextBox;
+        private double _dragValueStartX;
+        private string _dragValueStartText = string.Empty;
+        private int _dragValueLastStep;
 
         public MainWindow()
             : this(null, null)
@@ -28,19 +36,23 @@ namespace WinOS_Editor
             InitializeComponent();
             DataContext = this;
 
-            var solutionRoot = ProjectPaths.FindSolutionRoot(AppContext.BaseDirectory);
-            LoadDocument(initialDocument ?? AppDocument.CreateDefault(solutionRoot), initialPackagePath);
+            _solutionRoot = ProjectPaths.FindSolutionRoot(AppContext.BaseDirectory);
+            LoadDocument(initialDocument ?? AppDocument.CreateDefault(_solutionRoot), initialPackagePath);
         }
 
         public event PropertyChangedEventHandler? PropertyChanged;
 
         public Array ElementTypes => Enum.GetValues(typeof(AppElementType));
 
+        public Array AnchorPresets => Enum.GetValues(typeof(AnchorPreset));
+
         public Array EventTypes => Enum.GetValues(typeof(AppEventType));
 
         public Array ActionTypes => Enum.GetValues(typeof(AppActionType));
 
         public Array PropertyTypes => Enum.GetValues(typeof(AppPropertyType));
+
+        public IReadOnlyList<string> SystemStateKeys => AppSystemStateCatalog.Keys;
 
         public AppDocument Document
         {
@@ -108,9 +120,19 @@ namespace WinOS_Editor
                     return;
                 }
 
+                if (_selectedBinding != null)
+                {
+                    _selectedBinding.PropertyChanged -= OnSelectedBindingPropertyChanged;
+                }
+
                 _selectedBinding = value;
+                if (_selectedBinding != null)
+                {
+                    _selectedBinding.PropertyChanged += OnSelectedBindingPropertyChanged;
+                }
                 OnPropertyChanged(nameof(SelectedBinding));
                 OnPropertyChanged(nameof(HasSelectedBinding));
+                OnPropertyChanged(nameof(SelectedBindingUsesSystemStateKeySelection));
             }
         }
 
@@ -119,6 +141,9 @@ namespace WinOS_Editor
         public bool HasSelectedEvent => SelectedEvent != null;
 
         public bool HasSelectedBinding => SelectedBinding != null;
+
+        public bool SelectedBindingUsesSystemStateKeySelection =>
+            SelectedBinding?.UsesSystemStateKeySelection == true;
 
         public string StatusMessage
         {
@@ -140,6 +165,15 @@ namespace WinOS_Editor
             RenderPreview();
         }
 
+        private void OnSelectedBindingPropertyChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(AppBindingDefinition.ActionType) ||
+                e.PropertyName == nameof(AppBindingDefinition.UsesSystemStateKeySelection))
+            {
+                OnPropertyChanged(nameof(SelectedBindingUsesSystemStateKeySelection));
+            }
+        }
+
         private void LoadDocument(AppDocument document, string? sourcePackagePath)
         {
             Document = document;
@@ -148,220 +182,17 @@ namespace WinOS_Editor
 
             if (!string.IsNullOrWhiteSpace(sourcePackagePath))
             {
-                StatusMessage = $"Opened {System.IO.Path.GetFileName(sourcePackagePath)} into the editor.";
+                StatusMessage = $"WinOS-Editor : {System.IO.Path.GetFileName(sourcePackagePath)} imported!";
             }
-        }
-
-        private void RenderPreview()
-        {
-            if (!IsInitialized)
-            {
-                return;
-            }
-
-            PreviewCanvas.Width = Document.CanvasWidth;
-            PreviewCanvas.Height = Document.CanvasHeight;
-            PreviewCanvas.Children.Clear();
-
-            foreach (var element in Document.GetOrderedElements().Where(item => item.IsVisible))
-            {
-                var visual = CreateVisual(element);
-                if (visual == null)
-                {
-                    continue;
-                }
-
-                var bounds = Document.GetAbsoluteBounds(element);
-                System.Windows.Controls.Canvas.SetLeft(visual, bounds.X);
-                System.Windows.Controls.Canvas.SetTop(visual, bounds.Y);
-                PreviewCanvas.Children.Add(visual);
-            }
-
-            if (SelectedElement != null)
-            {
-                var selectionBounds = Document.GetAbsoluteBounds(SelectedElement);
-                var highlight = new Rectangle
-                {
-                    Width = selectionBounds.Width,
-                    Height = selectionBounds.Height,
-                    Stroke = new SolidColorBrush(Color.FromRgb(97, 196, 139)),
-                    StrokeThickness = 2,
-                    StrokeDashArray = new DoubleCollection(new[] { 6.0, 4.0 }),
-                    Fill = Brushes.Transparent,
-                    IsHitTestVisible = false,
-                };
-                System.Windows.Controls.Canvas.SetLeft(highlight, selectionBounds.X);
-                System.Windows.Controls.Canvas.SetTop(highlight, selectionBounds.Y);
-                PreviewCanvas.Children.Add(highlight);
-            }
-        }
-
-        private FrameworkElement? CreateVisual(AppElementDefinition element)
-        {
-            switch (element.Type)
-            {
-                case AppElementType.RootWindow:
-                    return CreateBorderVisual(element, 12);
-                case AppElementType.Panel:
-                    return CreateBorderVisual(element, element.IsDraggableRegion ? 10 : 6);
-                case AppElementType.Label:
-                    return CreateLabelVisual(element);
-                case AppElementType.Button:
-                    return CreateButtonVisual(element);
-                case AppElementType.Slider:
-                    return CreateSliderVisual(element);
-                case AppElementType.TextField:
-                    return CreateTextFieldVisual(element);
-                case AppElementType.Image:
-                    return CreateImageVisual(element);
-                default:
-                    return null;
-            }
-        }
-
-        private FrameworkElement CreateBorderVisual(AppElementDefinition element, double cornerRadius)
-        {
-            return new System.Windows.Controls.Border
-            {
-                Width = element.Width,
-                Height = element.Height,
-                Background = new SolidColorBrush(ToColor(element.BackgroundColor)),
-                BorderBrush = new SolidColorBrush(ToColor(element.BorderColor)),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(cornerRadius),
-            };
-        }
-
-        private FrameworkElement CreateLabelVisual(AppElementDefinition element)
-        {
-            return new System.Windows.Controls.Border
-            {
-                Width = element.Width,
-                Height = element.Height,
-                Background = Brushes.Transparent,
-                Child = new System.Windows.Controls.TextBlock
-                {
-                    Text = element.Text,
-                    Foreground = new SolidColorBrush(ToColor(element.ForegroundColor)),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    TextWrapping = TextWrapping.Wrap,
-                },
-            };
-        }
-
-        private FrameworkElement CreateButtonVisual(AppElementDefinition element)
-        {
-            return new System.Windows.Controls.Border
-            {
-                Width = element.Width,
-                Height = element.Height,
-                Background = new SolidColorBrush(ToColor(element.BackgroundColor)),
-                BorderBrush = new SolidColorBrush(ToColor(element.BorderColor)),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(6),
-                Child = new System.Windows.Controls.TextBlock
-                {
-                    Text = element.Text,
-                    Foreground = new SolidColorBrush(ToColor(element.ForegroundColor)),
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    TextAlignment = TextAlignment.Center,
-                },
-            };
-        }
-
-        private FrameworkElement CreateSliderVisual(AppElementDefinition element)
-        {
-            var denominator = Math.Max(1, element.MaxValue - element.MinValue);
-            var normalized = Math.Clamp((double)(element.Value - element.MinValue) / denominator, 0.0, 1.0);
-
-            var track = new System.Windows.Controls.Border
-            {
-                Width = element.Width,
-                Height = element.Height,
-                Background = new SolidColorBrush(ToColor(element.BackgroundColor)),
-                BorderBrush = new SolidColorBrush(ToColor(element.BorderColor)),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(12),
-            };
-
-            var fill = new System.Windows.Controls.Border
-            {
-                Width = Math.Max(18, element.Width * normalized),
-                Height = Math.Max(8, element.Height - 10),
-                Margin = new Thickness(5),
-                Background = new SolidColorBrush(ToColor(element.ForegroundColor)),
-                CornerRadius = new CornerRadius(10),
-                HorizontalAlignment = HorizontalAlignment.Left,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-
-            track.Child = fill;
-            return track;
-        }
-
-        private FrameworkElement CreateTextFieldVisual(AppElementDefinition element)
-        {
-            return new System.Windows.Controls.Border
-            {
-                Width = element.Width,
-                Height = element.Height,
-                Background = new SolidColorBrush(ToColor(element.BackgroundColor)),
-                BorderBrush = new SolidColorBrush(ToColor(element.BorderColor)),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(6),
-                Child = new System.Windows.Controls.TextBlock
-                {
-                    Text = element.Text,
-                    Foreground = new SolidColorBrush(ToColor(element.ForegroundColor)),
-                    Margin = new Thickness(10, 7, 10, 7),
-                    TextWrapping = TextWrapping.NoWrap,
-                },
-            };
-        }
-
-        private FrameworkElement CreateImageVisual(AppElementDefinition element)
-        {
-            var container = new System.Windows.Controls.Border
-            {
-                Width = element.Width,
-                Height = element.Height,
-                Background = new SolidColorBrush(ToColor(element.BackgroundColor)),
-                BorderBrush = new SolidColorBrush(ToColor(element.BorderColor)),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(8),
-            };
-
-            if (string.IsNullOrWhiteSpace(element.AssetPath) || !File.Exists(element.AssetPath))
-            {
-                container.Child = new System.Windows.Controls.TextBlock
-                {
-                    Text = "Missing asset",
-                    Foreground = Brushes.White,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center,
-                };
-                return container;
-            }
-
-            container.Child = new System.Windows.Controls.Image
-            {
-                Stretch = Stretch.UniformToFill,
-                Source = new BitmapImage(new Uri(element.AssetPath)),
-            };
-
-            return container;
-        }
-
-        private static Color ToColor(uint value)
-        {
-            return Color.FromRgb(
-                (byte)((value >> 16) & 0xFF),
-                (byte)((value >> 8) & 0xFF),
-                (byte)(value & 0xFF));
         }
 
         private void AddPanel_Click(object sender, RoutedEventArgs e) => AddElement(AppElementType.Panel);
+
+        private void AddCanvas_Click(object sender, RoutedEventArgs e) => AddElement(AppElementType.Canvas);
+
+        private void AddCanvasGroup_Click(object sender, RoutedEventArgs e) => AddElement(AppElementType.CanvasGroup);
+
+        private void AddGridLayoutGroup_Click(object sender, RoutedEventArgs e) => AddElement(AppElementType.GridLayoutGroup);
 
         private void AddLabel_Click(object sender, RoutedEventArgs e) => AddElement(AppElementType.Label);
 
@@ -371,13 +202,21 @@ namespace WinOS_Editor
 
         private void AddTextField_Click(object sender, RoutedEventArgs e) => AddElement(AppElementType.TextField);
 
+        private void AddToggle_Click(object sender, RoutedEventArgs e) => AddElement(AppElementType.Toggle);
+
+        private void AddDropdown_Click(object sender, RoutedEventArgs e) => AddElement(AppElementType.Dropdown);
+
         private void AddImage_Click(object sender, RoutedEventArgs e) => AddElement(AppElementType.Image);
 
         private void AddElement(AppElementType type)
         {
             var root = Document.Elements.First(element => element.Type == AppElementType.RootWindow);
             var parent = SelectedElement != null &&
-                         (SelectedElement.Type == AppElementType.Panel || SelectedElement.Type == AppElementType.RootWindow)
+                         (SelectedElement.Type == AppElementType.Panel ||
+                          SelectedElement.Type == AppElementType.RootWindow ||
+                          SelectedElement.Type == AppElementType.Canvas ||
+                          SelectedElement.Type == AppElementType.CanvasGroup ||
+                          SelectedElement.Type == AppElementType.GridLayoutGroup)
                 ? SelectedElement
                 : root;
             var id = Document.NextElementId();
@@ -388,31 +227,45 @@ namespace WinOS_Editor
                 ParentId = type == AppElementType.RootWindow ? -1 : parent.Id,
                 ZIndex = Document.Elements.Count,
                 Type = type,
-                Flags = AppElementFlags.Visible | (type == AppElementType.Button || type == AppElementType.Slider || type == AppElementType.TextField ? AppElementFlags.Interactive : AppElementFlags.None),
+                Flags = AppElementFlags.Visible | (type == AppElementType.Button || type == AppElementType.Slider || type == AppElementType.TextField || type == AppElementType.Toggle || type == AppElementType.Dropdown ? AppElementFlags.Interactive : AppElementFlags.None),
                 X = 24,
                 Y = 24 + (id * 6),
-                Width = type == AppElementType.Label ? 180 : 160,
-                Height = type == AppElementType.Label ? 24 : (type == AppElementType.TextField ? 34 : 42),
+                Width = type == AppElementType.Label ? 180 : ((type == AppElementType.Canvas || type == AppElementType.CanvasGroup || type == AppElementType.GridLayoutGroup) ? 220 : 160),
+                Height = type == AppElementType.Label ? 24 : (type == AppElementType.TextField ? 34 : ((type == AppElementType.Canvas || type == AppElementType.CanvasGroup || type == AppElementType.GridLayoutGroup) ? 140 : 42)),
                 BackgroundColor = type switch
                 {
                     AppElementType.Panel => 0x223047,
+                    AppElementType.Canvas => 0x1A2538,
+                    AppElementType.CanvasGroup => 0x1F2937,
+                    AppElementType.GridLayoutGroup => 0x1F3446,
                     AppElementType.Button => 0x355B88,
                     AppElementType.Slider => 0x0E1520,
                     AppElementType.TextField => 0x101826,
+                    AppElementType.Toggle => 0x142030,
+                    AppElementType.Dropdown => 0x142030,
                     AppElementType.Image => 0x223047,
                     _ => 0x1B2333,
                 },
                 ForegroundColor = type == AppElementType.Slider ? 0x61C48Bu : 0xF4F8FCu,
                 BorderColor = 0x8DA0B4,
-                Text = type.ToString(),
+                Text = type switch
+                {
+                    AppElementType.Dropdown => "Option A|Option B|Option C",
+                    AppElementType.Canvas => "Canvas",
+                    AppElementType.CanvasGroup => "Canvas Group",
+                    AppElementType.GridLayoutGroup => "Grid Layout Group",
+                    _ => type.ToString(),
+                },
                 MinValue = 0,
-                MaxValue = 100,
-                Value = 50,
+                MaxValue = type == AppElementType.Toggle ? 1 : 100,
+                Value = type == AppElementType.Toggle ? 0 : (type == AppElementType.Dropdown ? 0 : 50),
+                OpacityPercent = type == AppElementType.CanvasGroup ? 90 : 100,
+                GridColumns = type == AppElementType.GridLayoutGroup ? 4 : 0,
             };
 
             Document.Elements.Add(element);
             SelectedElement = element;
-            StatusMessage = $"Added {type} element #{id}.";
+            StatusMessage = $"WinOS-Editor : Added {type} element #{id}.";
         }
 
         private void DeleteElement_Click(object sender, RoutedEventArgs e)
@@ -425,7 +278,7 @@ namespace WinOS_Editor
             var deletedId = SelectedElement.Id;
             Document.DeleteElement(SelectedElement);
             SelectedElement = Document.Elements.LastOrDefault();
-            StatusMessage = $"Deleted element #{deletedId}.";
+            StatusMessage = $"WinOS-Editor : Deleted element #{deletedId}.";
         }
 
         private void AddEvent_Click(object sender, RoutedEventArgs e)
@@ -438,7 +291,7 @@ namespace WinOS_Editor
             var appEvent = new AppEventDefinition { EventType = AppEventType.Click };
             SelectedElement.Events.Add(appEvent);
             SelectedEvent = appEvent;
-            StatusMessage = $"Added event to element #{SelectedElement.Id}.";
+            StatusMessage = $"WinOS-Editor : Added event to element #{SelectedElement.Id}.";
         }
 
         private void RemoveEvent_Click(object sender, RoutedEventArgs e)
@@ -450,7 +303,7 @@ namespace WinOS_Editor
 
             SelectedElement.Events.Remove(SelectedEvent);
             SelectedEvent = SelectedElement.Events.FirstOrDefault();
-            StatusMessage = $"Removed event from element #{SelectedElement.Id}.";
+            StatusMessage = $"WinOS-Editor : Removed event from element #{SelectedElement.Id}.";
         }
 
         private void AddBinding_Click(object sender, RoutedEventArgs e)
@@ -469,7 +322,7 @@ namespace WinOS_Editor
             };
             SelectedEvent.Bindings.Add(binding);
             SelectedBinding = binding;
-            StatusMessage = $"Added binding to {SelectedEvent.EventType} on element #{SelectedElement.Id}.";
+            StatusMessage = $"WinOS-Editor : Added binding to {SelectedEvent.EventType} on element #{SelectedElement.Id}.";
         }
 
         private void RemoveBinding_Click(object sender, RoutedEventArgs e)
@@ -481,7 +334,7 @@ namespace WinOS_Editor
 
             SelectedEvent.Bindings.Remove(SelectedBinding);
             SelectedBinding = SelectedEvent.Bindings.FirstOrDefault();
-            StatusMessage = "Removed binding.";
+            StatusMessage = "WinOS-Editor : Removed binding.";
         }
 
         private void Open_Click(object sender, RoutedEventArgs e)
@@ -502,7 +355,7 @@ namespace WinOS_Editor
                 {
                     Filter = "WinOS App Package (*.wdexe)|*.wdexe|All Files (*.*)|*.*",
                     CheckFileExists = true,
-                    Title = "Open WinOS .wdexe Package",
+                    Title = "Open WinOS GUI Application",
                 };
 
                 if (dialog.ShowDialog(this) != true)
@@ -514,7 +367,7 @@ namespace WinOS_Editor
             }
             catch (Exception ex)
             {
-                StatusMessage = $"Open failed: {ex.Message}";
+                StatusMessage = $"WinOS-Editor : Open failed: {ex.Message}";
             }
         }
 
@@ -532,22 +385,170 @@ namespace WinOS_Editor
                 var solutionRoot = ProjectPaths.FindSolutionRoot(AppContext.BaseDirectory);
                 if (solutionRoot == null)
                 {
-                    throw new InvalidOperationException("Could not locate the WinOS solution root.");
+                    throw new InvalidOperationException("WinOS-Editor : Could not locate the WinOS solution root.");
                 }
 
                 var result = WdexeExporter.ExportDocument(Document, solutionRoot, Document.PackageAlias);
                 Document.PackageAlias = result.PackageAlias;
-                StatusMessage = $"Exported {result.PackageAlias} to {result.PackagePath} with {result.AssetCount} copied asset(s).";
+                StatusMessage = $"WinOS-Editor : Exported {result.PackageAlias} to {result.PackagePath} with {result.AssetCount} copied asset(s).";
             }
             catch (Exception ex)
             {
-                StatusMessage = $"Export failed: {ex.Message}";
+                StatusMessage = $"WinOS-Editor : Export failed: {ex.Message}";
             }
         }
 
         private void OnPropertyChanged(string propertyName)
         {
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+        }
+
+        private void InspectorTextBox_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+        {
+            if (sender is TextBox textBox && !textBox.IsReadOnly)
+            {
+                textBox.SelectAll();
+            }
+        }
+
+        private void InspectorTextBox_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if (sender is not TextBox textBox || textBox.IsReadOnly || textBox.IsKeyboardFocusWithin)
+            {
+                return;
+            }
+
+            e.Handled = true;
+            textBox.Focus();
+            textBox.SelectAll();
+        }
+
+        private void InspectorTextBox_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+        {
+            if (sender is TextBox textBox && StepTextBoxValue(textBox, e.Delta > 0 ? 1 : -1))
+            {
+                e.Handled = true;
+            }
+        }
+
+        private void InspectorLabel_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+        {
+            if (TryFindSiblingTextBox(sender as DependencyObject, out var textBox) &&
+                StepTextBoxValue(textBox, e.Delta > 0 ? 1 : -1))
+            {
+                e.Handled = true;
+            }
+        }
+
+        private void InspectorLabel_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if (!TryFindSiblingTextBox(sender as DependencyObject, out var textBox) || !CanStepText(textBox.Text))
+            {
+                return;
+            }
+
+            _dragValueTextBox = textBox;
+            _dragValueStartX = e.GetPosition(this).X;
+            _dragValueStartText = textBox.Text;
+            _dragValueLastStep = 0;
+            Mouse.Capture(sender as IInputElement);
+            e.Handled = true;
+        }
+
+        private void InspectorLabel_MouseMove(object sender, MouseEventArgs e)
+        {
+            if (_dragValueTextBox == null || e.LeftButton != MouseButtonState.Pressed)
+            {
+                return;
+            }
+
+            var step = (int)((e.GetPosition(this).X - _dragValueStartX) / 8.0);
+            if (step == _dragValueLastStep)
+            {
+                return;
+            }
+
+            _dragValueTextBox.Text = _dragValueStartText;
+            StepTextBoxValue(_dragValueTextBox, step);
+            _dragValueLastStep = step;
+            e.Handled = true;
+        }
+
+        private void InspectorLabel_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            if (_dragValueTextBox == null)
+            {
+                return;
+            }
+
+            _dragValueTextBox.Focus();
+            _dragValueTextBox.SelectAll();
+            _dragValueTextBox = null;
+            Mouse.Capture(null);
+            e.Handled = true;
+        }
+
+        private static bool TryFindSiblingTextBox(DependencyObject? source, out TextBox textBox)
+        {
+            textBox = null!;
+            if (source == null)
+            {
+                return false;
+            }
+
+            var parent = VisualTreeHelper.GetParent(source);
+            while (parent != null && parent is not Panel)
+            {
+                parent = VisualTreeHelper.GetParent(parent);
+            }
+
+            if (parent is not Panel panel)
+            {
+                return false;
+            }
+
+            textBox = panel.Children.OfType<TextBox>().FirstOrDefault()!;
+            return textBox != null && !textBox.IsReadOnly;
+        }
+
+        private static bool StepTextBoxValue(TextBox textBox, int delta)
+        {
+            if (textBox.IsReadOnly || delta == 0)
+            {
+                return false;
+            }
+
+            var step = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 10 : 1;
+            delta *= step;
+
+            var trimmed = textBox.Text.Trim();
+            var isPercent = trimmed.EndsWith("%", StringComparison.Ordinal);
+            var numberText = isPercent ? trimmed[..^1].Trim() : trimmed;
+
+            if (!int.TryParse(numberText, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var value))
+            {
+                return false;
+            }
+
+            textBox.Text = (value + delta).ToString(System.Globalization.CultureInfo.InvariantCulture) + (isPercent ? "%" : string.Empty);
+            textBox.CaretIndex = textBox.Text.Length;
+            return true;
+        }
+
+        private static bool CanStepText(string text)
+        {
+            var trimmed = text.Trim();
+            if (trimmed.EndsWith("%", StringComparison.Ordinal))
+            {
+                trimmed = trimmed[..^1].Trim();
+            }
+
+            return int.TryParse(trimmed, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out _);
+        }
+
+        private void ComboBox_SelectionChanged(object sender)
+        {
+
         }
     }
 }

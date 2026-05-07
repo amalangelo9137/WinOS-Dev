@@ -20,6 +20,7 @@ namespace WinOS_Editor
         DraggableRegion = 1 << 2,
         ClipChildren = 1 << 3,
         WindowFrame = 1 << 4,
+        AlwaysOnTop = 1 << 5,
     }
 
     public enum AppElementType : uint
@@ -31,6 +32,27 @@ namespace WinOS_Editor
         Button = 4,
         Slider = 5,
         TextField = 6,
+        Toggle = 7,
+        Dropdown = 8,
+        Canvas = 9,
+        CanvasGroup = 10,
+        GridLayoutGroup = 11,
+    }
+
+    public enum AnchorPreset
+    {
+        Custom = 0,
+        TopLeft = 1,
+        TopStretch = 2,
+        TopRight = 3,
+        MiddleLeft = 4,
+        Center = 5,
+        MiddleStretch = 6,
+        MiddleRight = 7,
+        BottomLeft = 8,
+        BottomStretch = 9,
+        BottomRight = 10,
+        StretchAll = 11,
     }
 
     public enum AppEventType : uint
@@ -41,6 +63,7 @@ namespace WinOS_Editor
         Click = 3,
         ValueChanged = 4,
         FocusChanged = 5,
+        Update = 6,
     }
 
     public enum AppActionType : uint
@@ -59,6 +82,56 @@ namespace WinOS_Editor
         RestoreWindow = 11,
         SetTextFromSystemState = 12,
         LaunchNextApp = 13,
+        LaunchAppFromSourceText = 14,
+    }
+
+    public static class LayoutValueCodec
+    {
+        public const int PercentBase = -1000000;
+        private const int PercentRange = 10000;
+
+        public static bool TryParse(string? text, int fallback, out int value)
+        {
+            value = fallback;
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                return false;
+            }
+
+            var trimmed = text.Trim();
+            if (trimmed.EndsWith("%", StringComparison.Ordinal))
+            {
+                var numberText = trimmed[..^1].Trim();
+                if (int.TryParse(numberText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var percent))
+                {
+                    percent = Math.Clamp(percent, -PercentRange, PercentRange);
+                    value = PercentBase - percent;
+                    return true;
+                }
+
+                return false;
+            }
+
+            if (int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out var absolute))
+            {
+                value = absolute;
+                return true;
+            }
+
+            return false;
+        }
+
+        public static string Format(int value)
+        {
+            if (IsPercent(value))
+            {
+                return $"{PercentBase - value}%";
+            }
+
+            return value.ToString(CultureInfo.InvariantCulture);
+        }
+
+        public static bool IsPercent(int value) => value >= PercentBase - PercentRange && value <= PercentBase + PercentRange;
     }
 
     public enum AppPropertyType : uint
@@ -122,6 +195,38 @@ namespace WinOS_Editor
         }
     }
 
+    public static class AppSystemStateCatalog
+    {
+        public static IReadOnlyList<string> Keys { get; } = BuildKeys();
+
+        private static IReadOnlyList<string> BuildKeys()
+        {
+            var keys = new List<string>
+            {
+                "TIME_GMT",
+                "CURRENT_APP",
+                "CURRENT_APP_TITLE",
+                "APP_COUNT",
+                "DISCOVERED_APPS",
+                "RUNNING_APPS",
+                "RUNNING_APP_TITLES",
+                "RUNNING_WINDOW_COUNT",
+                "WINDOW_STATE",
+                "WINDOW_FRAME_STYLE",
+                "WINDOW_TOPMOST",
+                "WORKAREA_SIZE",
+                "SCREEN_SIZE",
+            };
+
+            for (var index = 0; index < 8; index++)
+            {
+                keys.Add($"RUNNING_APP_SLOT_{index}");
+            }
+
+            return keys;
+        }
+    }
+
     public sealed class AppBindingDefinition : NotifyBase
     {
         private AppActionType _actionType = AppActionType.SetProperty;
@@ -141,6 +246,7 @@ namespace WinOS_Editor
                 if (SetField(ref _actionType, value))
                 {
                     OnPropertyChanged(nameof(DisplayName));
+                    OnBindingUsageChanged();
                     RaiseChanged();
                 }
             }
@@ -166,6 +272,7 @@ namespace WinOS_Editor
             {
                 if (SetField(ref _propertyType, value))
                 {
+                    OnBindingUsageChanged();
                     RaiseChanged();
                 }
             }
@@ -178,6 +285,7 @@ namespace WinOS_Editor
             {
                 if (SetField(ref _intValue, value))
                 {
+                    OnPropertyChanged(nameof(BoolValue));
                     RaiseChanged();
                 }
             }
@@ -215,6 +323,90 @@ namespace WinOS_Editor
         }
 
         public string DisplayName => $"{ActionType} -> {TargetElementId}";
+
+        public bool UsesTargetElementId =>
+            ActionType == AppActionType.SetProperty ||
+            ActionType == AppActionType.SetTextFromSourceValue ||
+            ActionType == AppActionType.SetTextFromSystemState;
+
+        public bool UsesPropertyType => ActionType == AppActionType.SetProperty;
+
+        public bool UsesIntValue =>
+            ActionType == AppActionType.PlayTone ||
+            (ActionType == AppActionType.SetProperty &&
+             PropertyType != AppPropertyType.None &&
+             PropertyType != AppPropertyType.Text &&
+             PropertyType != AppPropertyType.BackgroundColor &&
+             PropertyType != AppPropertyType.ForegroundColor &&
+             PropertyType != AppPropertyType.BorderColor &&
+             PropertyType != AppPropertyType.Visible);
+
+        public bool UsesColorValue =>
+            ActionType == AppActionType.SetProperty &&
+            (PropertyType == AppPropertyType.BackgroundColor ||
+             PropertyType == AppPropertyType.ForegroundColor ||
+             PropertyType == AppPropertyType.BorderColor);
+
+        public bool UsesStringValue =>
+            ActionType == AppActionType.LaunchApp ||
+            ActionType == AppActionType.SetTextFromSystemState ||
+            (ActionType == AppActionType.SetProperty && PropertyType == AppPropertyType.Text);
+
+        public bool UsesSystemStateKeySelection => ActionType == AppActionType.SetTextFromSystemState;
+
+        public bool UsesPlainStringValue => UsesStringValue && !UsesSystemStateKeySelection;
+
+        public bool UsesBoolValue =>
+            ActionType == AppActionType.SetProperty &&
+            PropertyType == AppPropertyType.Visible;
+
+        public bool BoolValue
+        {
+            get => IntValue != 0;
+            set => IntValue = value ? 1 : 0;
+        }
+
+        public string TargetElementIdLabel =>
+            ActionType == AppActionType.SetTextFromSystemState ? "Label Target Id" : "Target Id";
+
+        public string PropertyTypeLabel => "Property";
+
+        public string IntValueLabel => ActionType switch
+        {
+            AppActionType.PlayTone => "Tone Frequency (Hz)",
+            _ => "Value"
+        };
+
+        public string ColorValueLabel => "Color";
+
+        public string StringValueLabel => ActionType switch
+        {
+            AppActionType.LaunchApp => "Package Alias",
+            AppActionType.SetTextFromSystemState => "System State Key",
+            AppActionType.SetProperty when PropertyType == AppPropertyType.Text => "Text",
+            _ => "Text"
+        };
+
+        public bool StringValueMultiline =>
+            ActionType == AppActionType.SetProperty && PropertyType == AppPropertyType.Text;
+
+        private void OnBindingUsageChanged()
+        {
+            OnPropertyChanged(nameof(UsesTargetElementId));
+            OnPropertyChanged(nameof(UsesPropertyType));
+            OnPropertyChanged(nameof(UsesIntValue));
+            OnPropertyChanged(nameof(UsesColorValue));
+            OnPropertyChanged(nameof(UsesStringValue));
+            OnPropertyChanged(nameof(UsesSystemStateKeySelection));
+            OnPropertyChanged(nameof(UsesPlainStringValue));
+            OnPropertyChanged(nameof(UsesBoolValue));
+            OnPropertyChanged(nameof(TargetElementIdLabel));
+            OnPropertyChanged(nameof(PropertyTypeLabel));
+            OnPropertyChanged(nameof(IntValueLabel));
+            OnPropertyChanged(nameof(ColorValueLabel));
+            OnPropertyChanged(nameof(StringValueLabel));
+            OnPropertyChanged(nameof(StringValueMultiline));
+        }
 
         private void RaiseChanged()
         {
@@ -293,6 +485,21 @@ namespace WinOS_Editor
         private int _y;
         private int _width = 120;
         private int _height = 40;
+        private int _anchorMinXPercent;
+        private int _anchorMinYPercent;
+        private int _anchorMaxXPercent;
+        private int _anchorMaxYPercent;
+        private int _translateX;
+        private int _translateY;
+        private int _scaleXPercent = 100;
+        private int _scaleYPercent = 100;
+        private int _pivotXPercent = 50;
+        private int _pivotYPercent = 50;
+        private int _rotationDegrees;
+        private int _opacityPercent = 100;
+        private int _gridColumns;
+        private int _gridSpacingX = 6;
+        private int _gridSpacingY = 6;
         private uint _backgroundColor = 0x1B2333;
         private uint _foregroundColor = 0xF4F8FC;
         private uint _borderColor = 0xC8D3DE;
@@ -373,6 +580,7 @@ namespace WinOS_Editor
                     OnPropertyChanged(nameof(IsDraggableRegion));
                     OnPropertyChanged(nameof(ClipsChildren));
                     OnPropertyChanged(nameof(HasWindowFrame));
+                    OnPropertyChanged(nameof(IsAlwaysOnTop));
                     RaiseChanged();
                 }
             }
@@ -408,6 +616,12 @@ namespace WinOS_Editor
             set => SetFlag(AppElementFlags.WindowFrame, value);
         }
 
+        public bool IsAlwaysOnTop
+        {
+            get => Flags.HasFlag(AppElementFlags.AlwaysOnTop);
+            set => SetFlag(AppElementFlags.AlwaysOnTop, value);
+        }
+
         public int X
         {
             get => _x;
@@ -415,7 +629,20 @@ namespace WinOS_Editor
             {
                 if (SetField(ref _x, value))
                 {
+                    OnPropertyChanged(nameof(XInput));
                     RaiseChanged();
+                }
+            }
+        }
+
+        public string XInput
+        {
+            get => LayoutValueCodec.Format(X);
+            set
+            {
+                if (LayoutValueCodec.TryParse(value, X, out var parsed))
+                {
+                    X = parsed;
                 }
             }
         }
@@ -427,7 +654,20 @@ namespace WinOS_Editor
             {
                 if (SetField(ref _y, value))
                 {
+                    OnPropertyChanged(nameof(YInput));
                     RaiseChanged();
+                }
+            }
+        }
+
+        public string YInput
+        {
+            get => LayoutValueCodec.Format(Y);
+            set
+            {
+                if (LayoutValueCodec.TryParse(value, Y, out var parsed))
+                {
+                    Y = parsed;
                 }
             }
         }
@@ -437,9 +677,22 @@ namespace WinOS_Editor
             get => _width;
             set
             {
-                if (SetField(ref _width, Math.Max(1, value)))
+                if (SetField(ref _width, NormalizeSizeValue(value)))
                 {
+                    OnPropertyChanged(nameof(WidthInput));
                     RaiseChanged();
+                }
+            }
+        }
+
+        public string WidthInput
+        {
+            get => LayoutValueCodec.Format(Width);
+            set
+            {
+                if (LayoutValueCodec.TryParse(value, Width, out var parsed))
+                {
+                    Width = parsed;
                 }
             }
         }
@@ -449,7 +702,241 @@ namespace WinOS_Editor
             get => _height;
             set
             {
-                if (SetField(ref _height, Math.Max(1, value)))
+                if (SetField(ref _height, NormalizeSizeValue(value)))
+                {
+                    OnPropertyChanged(nameof(HeightInput));
+                    RaiseChanged();
+                }
+            }
+        }
+
+        public string HeightInput
+        {
+            get => LayoutValueCodec.Format(Height);
+            set
+            {
+                if (LayoutValueCodec.TryParse(value, Height, out var parsed))
+                {
+                    Height = parsed;
+                }
+            }
+        }
+
+        public int AnchorMinXPercent
+        {
+            get => _anchorMinXPercent;
+            set
+            {
+                if (SetField(ref _anchorMinXPercent, ClampPercent(value, 0, 100, 0)))
+                {
+                    OnPropertyChanged(nameof(AnchorPreset));
+                    RaiseChanged();
+                }
+            }
+        }
+
+        public int AnchorMinYPercent
+        {
+            get => _anchorMinYPercent;
+            set
+            {
+                if (SetField(ref _anchorMinYPercent, ClampPercent(value, 0, 100, 0)))
+                {
+                    OnPropertyChanged(nameof(AnchorPreset));
+                    RaiseChanged();
+                }
+            }
+        }
+
+        public int AnchorMaxXPercent
+        {
+            get => _anchorMaxXPercent;
+            set
+            {
+                if (SetField(ref _anchorMaxXPercent, ClampPercent(value, 0, 100, 0)))
+                {
+                    OnPropertyChanged(nameof(AnchorPreset));
+                    RaiseChanged();
+                }
+            }
+        }
+
+        public int AnchorMaxYPercent
+        {
+            get => _anchorMaxYPercent;
+            set
+            {
+                if (SetField(ref _anchorMaxYPercent, ClampPercent(value, 0, 100, 0)))
+                {
+                    OnPropertyChanged(nameof(AnchorPreset));
+                    RaiseChanged();
+                }
+            }
+        }
+
+        public AnchorPreset AnchorPreset
+        {
+            get => DetectAnchorPreset();
+            set
+            {
+                ApplyAnchorPreset(value);
+                OnPropertyChanged(nameof(AnchorPreset));
+                RaiseChanged();
+            }
+        }
+
+        public int TranslateX
+        {
+            get => _translateX;
+            set
+            {
+                if (SetField(ref _translateX, value))
+                {
+                    OnPropertyChanged(nameof(TranslateXInput));
+                    RaiseChanged();
+                }
+            }
+        }
+
+        public string TranslateXInput
+        {
+            get => LayoutValueCodec.Format(TranslateX);
+            set
+            {
+                if (LayoutValueCodec.TryParse(value, TranslateX, out var parsed))
+                {
+                    TranslateX = parsed;
+                }
+            }
+        }
+
+        public int TranslateY
+        {
+            get => _translateY;
+            set
+            {
+                if (SetField(ref _translateY, value))
+                {
+                    OnPropertyChanged(nameof(TranslateYInput));
+                    RaiseChanged();
+                }
+            }
+        }
+
+        public string TranslateYInput
+        {
+            get => LayoutValueCodec.Format(TranslateY);
+            set
+            {
+                if (LayoutValueCodec.TryParse(value, TranslateY, out var parsed))
+                {
+                    TranslateY = parsed;
+                }
+            }
+        }
+
+        public int ScaleXPercent
+        {
+            get => _scaleXPercent;
+            set
+            {
+                if (SetField(ref _scaleXPercent, ClampPercent(value, 1, 2000, 100)))
+                {
+                    RaiseChanged();
+                }
+            }
+        }
+
+        public int ScaleYPercent
+        {
+            get => _scaleYPercent;
+            set
+            {
+                if (SetField(ref _scaleYPercent, ClampPercent(value, 1, 2000, 100)))
+                {
+                    RaiseChanged();
+                }
+            }
+        }
+
+        public int PivotXPercent
+        {
+            get => _pivotXPercent;
+            set
+            {
+                if (SetField(ref _pivotXPercent, ClampPercent(value, 0, 100, 50)))
+                {
+                    RaiseChanged();
+                }
+            }
+        }
+
+        public int PivotYPercent
+        {
+            get => _pivotYPercent;
+            set
+            {
+                if (SetField(ref _pivotYPercent, ClampPercent(value, 0, 100, 50)))
+                {
+                    RaiseChanged();
+                }
+            }
+        }
+
+        public int RotationDegrees
+        {
+            get => _rotationDegrees;
+            set
+            {
+                if (SetField(ref _rotationDegrees, value))
+                {
+                    RaiseChanged();
+                }
+            }
+        }
+
+        public int OpacityPercent
+        {
+            get => _opacityPercent;
+            set
+            {
+                if (SetField(ref _opacityPercent, ClampPercent(value, 0, 100, 100)))
+                {
+                    RaiseChanged();
+                }
+            }
+        }
+
+        public int GridColumns
+        {
+            get => _gridColumns;
+            set
+            {
+                if (SetField(ref _gridColumns, Math.Max(0, value)))
+                {
+                    RaiseChanged();
+                }
+            }
+        }
+
+        public int GridSpacingX
+        {
+            get => _gridSpacingX;
+            set
+            {
+                if (SetField(ref _gridSpacingX, Math.Max(0, value)))
+                {
+                    RaiseChanged();
+                }
+            }
+        }
+
+        public int GridSpacingY
+        {
+            get => _gridSpacingY;
+            set
+            {
+                if (SetField(ref _gridSpacingY, Math.Max(0, value)))
                 {
                     RaiseChanged();
                 }
@@ -579,6 +1066,68 @@ namespace WinOS_Editor
         private void SetFlag(AppElementFlags flag, bool enabled)
         {
             Flags = enabled ? Flags | flag : Flags & ~flag;
+        }
+
+        private static int NormalizeSizeValue(int value)
+        {
+            if (LayoutValueCodec.IsPercent(value))
+            {
+                return value;
+            }
+
+            return Math.Max(1, value);
+        }
+
+        private static int ClampPercent(int value, int minimum, int maximum, int fallback)
+        {
+            return Math.Clamp(value, minimum, maximum);
+        }
+
+        private AnchorPreset DetectAnchorPreset()
+        {
+            if (AnchorMinXPercent == 0 && AnchorMinYPercent == 0 && AnchorMaxXPercent == 0 && AnchorMaxYPercent == 0) return AnchorPreset.TopLeft;
+            if (AnchorMinXPercent == 0 && AnchorMinYPercent == 0 && AnchorMaxXPercent == 100 && AnchorMaxYPercent == 0) return AnchorPreset.TopStretch;
+            if (AnchorMinXPercent == 100 && AnchorMinYPercent == 0 && AnchorMaxXPercent == 100 && AnchorMaxYPercent == 0) return AnchorPreset.TopRight;
+            if (AnchorMinXPercent == 0 && AnchorMinYPercent == 50 && AnchorMaxXPercent == 0 && AnchorMaxYPercent == 50) return AnchorPreset.MiddleLeft;
+            if (AnchorMinXPercent == 50 && AnchorMinYPercent == 50 && AnchorMaxXPercent == 50 && AnchorMaxYPercent == 50) return AnchorPreset.Center;
+            if (AnchorMinXPercent == 0 && AnchorMinYPercent == 50 && AnchorMaxXPercent == 100 && AnchorMaxYPercent == 50) return AnchorPreset.MiddleStretch;
+            if (AnchorMinXPercent == 100 && AnchorMinYPercent == 50 && AnchorMaxXPercent == 100 && AnchorMaxYPercent == 50) return AnchorPreset.MiddleRight;
+            if (AnchorMinXPercent == 0 && AnchorMinYPercent == 100 && AnchorMaxXPercent == 0 && AnchorMaxYPercent == 100) return AnchorPreset.BottomLeft;
+            if (AnchorMinXPercent == 0 && AnchorMinYPercent == 100 && AnchorMaxXPercent == 100 && AnchorMaxYPercent == 100) return AnchorPreset.BottomStretch;
+            if (AnchorMinXPercent == 100 && AnchorMinYPercent == 100 && AnchorMaxXPercent == 100 && AnchorMaxYPercent == 100) return AnchorPreset.BottomRight;
+            if (AnchorMinXPercent == 0 && AnchorMinYPercent == 0 && AnchorMaxXPercent == 100 && AnchorMaxYPercent == 100) return AnchorPreset.StretchAll;
+            return AnchorPreset.Custom;
+        }
+
+        private void ApplyAnchorPreset(AnchorPreset preset)
+        {
+            switch (preset)
+            {
+                case AnchorPreset.TopLeft:
+                    AnchorMinXPercent = 0; AnchorMinYPercent = 0; AnchorMaxXPercent = 0; AnchorMaxYPercent = 0; break;
+                case AnchorPreset.TopStretch:
+                    AnchorMinXPercent = 0; AnchorMinYPercent = 0; AnchorMaxXPercent = 100; AnchorMaxYPercent = 0; break;
+                case AnchorPreset.TopRight:
+                    AnchorMinXPercent = 100; AnchorMinYPercent = 0; AnchorMaxXPercent = 100; AnchorMaxYPercent = 0; break;
+                case AnchorPreset.MiddleLeft:
+                    AnchorMinXPercent = 0; AnchorMinYPercent = 50; AnchorMaxXPercent = 0; AnchorMaxYPercent = 50; break;
+                case AnchorPreset.Center:
+                    AnchorMinXPercent = 50; AnchorMinYPercent = 50; AnchorMaxXPercent = 50; AnchorMaxYPercent = 50; break;
+                case AnchorPreset.MiddleStretch:
+                    AnchorMinXPercent = 0; AnchorMinYPercent = 50; AnchorMaxXPercent = 100; AnchorMaxYPercent = 50; break;
+                case AnchorPreset.MiddleRight:
+                    AnchorMinXPercent = 100; AnchorMinYPercent = 50; AnchorMaxXPercent = 100; AnchorMaxYPercent = 50; break;
+                case AnchorPreset.BottomLeft:
+                    AnchorMinXPercent = 0; AnchorMinYPercent = 100; AnchorMaxXPercent = 0; AnchorMaxYPercent = 100; break;
+                case AnchorPreset.BottomStretch:
+                    AnchorMinXPercent = 0; AnchorMinYPercent = 100; AnchorMaxXPercent = 100; AnchorMaxYPercent = 100; break;
+                case AnchorPreset.BottomRight:
+                    AnchorMinXPercent = 100; AnchorMinYPercent = 100; AnchorMaxXPercent = 100; AnchorMaxYPercent = 100; break;
+                case AnchorPreset.StretchAll:
+                    AnchorMinXPercent = 0; AnchorMinYPercent = 0; AnchorMaxXPercent = 100; AnchorMaxYPercent = 100; break;
+                default:
+                    break;
+            }
         }
 
         private void OnEventsChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -712,24 +1261,8 @@ namespace WinOS_Editor
 
         public AppRect GetAbsoluteBounds(AppElementDefinition element)
         {
-            var x = element.X;
-            var y = element.Y;
-            var currentParentId = element.ParentId;
-
-            while (currentParentId >= 0)
-            {
-                var parent = FindElement(currentParentId);
-                if (parent == null)
-                {
-                    break;
-                }
-
-                x += parent.X;
-                y += parent.Y;
-                currentParentId = parent.ParentId;
-            }
-
-            return new AppRect(x, y, element.Width, element.Height);
+            var layout = AppTransformMath.ResolveElementLayout(this, element);
+            return new AppRect(layout.X, layout.Y, layout.Width, layout.Height);
         }
 
         public static AppDocument CreateDefault(string? solutionRoot = null)
@@ -758,6 +1291,8 @@ namespace WinOS_Editor
                 ForegroundColor = 0xF4F8FC,
                 BorderColor = 0xD5E0EA,
                 Text = "Boot App",
+                MinValue = 320,
+                MaxValue = 200,
             };
 
             var titleBar = new AppElementDefinition
@@ -1117,7 +1652,7 @@ namespace WinOS_Editor
             });
             nextAppButton.Events.Add(nextAppEvent);
 
-            var clockBindingEvent = new AppEventDefinition { EventType = AppEventType.FocusChanged };
+            var clockBindingEvent = new AppEventDefinition { EventType = AppEventType.Update };
             clockBindingEvent.Bindings.Add(new AppBindingDefinition
             {
                 ActionType = AppActionType.SetTextFromSystemState,
@@ -1252,6 +1787,106 @@ namespace WinOS_Editor
         }
     }
 
+    public static class AssetReferenceResolver
+    {
+        public static bool IsAliasReference(string? reference)
+        {
+            if (string.IsNullOrWhiteSpace(reference))
+            {
+                return false;
+            }
+
+            var trimmed = reference.Trim();
+            if (trimmed.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
+            {
+                return false;
+            }
+
+            if (trimmed.Contains(Path.DirectorySeparatorChar) ||
+                trimmed.Contains(Path.AltDirectorySeparatorChar) ||
+                Path.IsPathRooted(trimmed))
+            {
+                return false;
+            }
+
+            foreach (var character in trimmed)
+            {
+                if (!char.IsLetterOrDigit(character) &&
+                    character != '_' &&
+                    character != '-' &&
+                    character != '.')
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        public static string NormalizeAlias(string reference)
+        {
+            return WdexeExporter.NormalizePackageAlias(reference);
+        }
+
+        public static string? ResolveIndexedAliasPath(string assetAlias, string? solutionRoot)
+        {
+            solutionRoot ??= ProjectPaths.FindSolutionRoot(AppContext.BaseDirectory);
+            if (string.IsNullOrWhiteSpace(solutionRoot))
+            {
+                return null;
+            }
+
+            var virtualDriveRoot = Path.Combine(solutionRoot, "Run", "VirtualDrive");
+            var indexPath = Path.Combine(virtualDriveRoot, "index.wfs");
+            if (!File.Exists(indexPath))
+            {
+                return null;
+            }
+
+            foreach (var line in File.ReadLines(indexPath))
+            {
+                var separator = line.IndexOf(':');
+                if (separator <= 0)
+                {
+                    continue;
+                }
+
+                var alias = line[..separator].Trim();
+                if (!string.Equals(alias, assetAlias, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var relativePath = line[(separator + 1)..].Trim();
+                var candidate = Path.Combine(virtualDriveRoot, relativePath.Replace('\\', Path.DirectorySeparatorChar));
+                return File.Exists(candidate) ? candidate : null;
+            }
+
+            return null;
+        }
+
+        public static string? ResolveAssetPath(string? reference, string? solutionRoot)
+        {
+            if (string.IsNullOrWhiteSpace(reference))
+            {
+                return null;
+            }
+
+            var trimmed = reference.Trim();
+            if (File.Exists(trimmed))
+            {
+                return Path.GetFullPath(trimmed);
+            }
+
+            if (!IsAliasReference(trimmed))
+            {
+                return null;
+            }
+
+            return ResolveIndexedAliasPath(NormalizeAlias(trimmed), solutionRoot);
+        }
+    }
+
     public sealed record ExportResult(string PackageAlias, string PackagePath, string IndexPath, int AssetCount);
 
     public static class WdexeExporter
@@ -1275,7 +1910,16 @@ namespace WinOS_Editor
             Directory.CreateDirectory(assetRoot);
             foreach (var existingAsset in Directory.GetFiles(assetRoot))
             {
-                File.Delete(existingAsset);
+                try
+                {
+                    File.SetAttributes(existingAsset, FileAttributes.Normal);
+                    File.Delete(existingAsset);
+                }
+                catch (IOException)
+                {
+                    // Skip locked files instead of crashing
+                    continue;
+                }
             }
 
             var assetCopies = BuildAssetCopies(document, assetRoot, normalizedAlias);
@@ -1332,28 +1976,86 @@ namespace WinOS_Editor
 
             foreach (var element in document.GetOrderedElements())
             {
-                if (string.IsNullOrWhiteSpace(element.AssetPath) || !File.Exists(element.AssetPath))
+                if (string.IsNullOrWhiteSpace(element.AssetPath))
                 {
                     continue;
                 }
 
-                if (bySource.ContainsKey(element.AssetPath))
+                var reference = element.AssetPath.Trim();
+                if (File.Exists(reference))
+                {
+                    var sourcePath = Path.GetFullPath(reference);
+
+                    if (bySource.ContainsKey(sourcePath))
+                        continue;
+
+                    var extension = Path.GetExtension(sourcePath);
+                    var alias = $"{packageAlias}_ASSET_{element.Id}";
+                    var targetPath = Path.Combine(assetRoot, $"{alias}{extension}");
+
+                    if (Path.GetFullPath(sourcePath) == Path.GetFullPath(targetPath))
+                        continue;
+
+                    using (var sourceStream = new FileStream(
+                        sourcePath,
+                        FileMode.Open,
+                        FileAccess.Read,
+                        FileShare.ReadWrite))
+                    using (var destStream = new FileStream(
+                        targetPath,
+                        FileMode.Create,
+                        FileAccess.Write))
+                    {
+                        sourceStream.CopyTo(destStream);
+                    }
+
+                    var relativePath = $"{packageAlias}\\Assets\\{alias}{extension}";
+                    var record = new AssetCopyRecord(sourcePath, alias, relativePath);
+
+                    copies.Add(record);
+                    bySource[sourcePath] = record;
+                    continue;
+                }
+
+                if (!AssetReferenceResolver.IsAliasReference(reference))
                 {
                     continue;
                 }
 
-                var extension = Path.GetExtension(element.AssetPath);
-                var alias = $"{packageAlias}_ASSET_{element.Id}";
-                var relativePath = $"{packageAlias}\\Assets\\{alias}{extension}";
-                var targetPath = Path.Combine(assetRoot, $"{alias}{extension}");
-                File.Copy(element.AssetPath, targetPath, true);
+                var normalizedAlias = AssetReferenceResolver.NormalizeAlias(reference);
+                var aliasKey = $"alias:{normalizedAlias}";
+                if (bySource.ContainsKey(aliasKey))
+                {
+                    continue;
+                }
 
-                var record = new AssetCopyRecord(element.AssetPath, alias, relativePath);
-                copies.Add(record);
-                bySource[element.AssetPath] = record;
+                var aliasRecord = new AssetCopyRecord(aliasKey, normalizedAlias, null);
+                copies.Add(aliasRecord);
+                bySource[aliasKey] = aliasRecord;
             }
 
             return copies;
+        }
+
+        private static string? ResolveAssetReferenceKey(string? assetPath)
+        {
+            if (string.IsNullOrWhiteSpace(assetPath))
+            {
+                return null;
+            }
+
+            var reference = assetPath.Trim();
+            if (File.Exists(reference))
+            {
+                return Path.GetFullPath(reference);
+            }
+
+            if (AssetReferenceResolver.IsAliasReference(reference))
+            {
+                return $"alias:{AssetReferenceResolver.NormalizeAlias(reference)}";
+            }
+
+            return null;
         }
 
         private static void WritePackage(AppDocument document, string packagePath, IReadOnlyList<AssetCopyRecord> assetCopies)
@@ -1370,7 +2072,7 @@ namespace WinOS_Editor
             {
                 var copy = assetCopies[index];
                 assetRecords.Add(new AssetRecord { AliasOffset = stringPool.Add(copy.Alias) });
-                assetIndexBySource[copy.SourcePath] = (uint)index;
+                assetIndexBySource[copy.SourceKey] = (uint)index;
             }
 
             var elementRecords = new List<ElementRecord>(orderedElements.Count);
@@ -1381,7 +2083,8 @@ namespace WinOS_Editor
             {
                 var textOffset = string.IsNullOrWhiteSpace(element.Text) ? InvalidOffset : stringPool.Add(element.Text);
                 var assetIndex = InvalidAssetIndex;
-                if (!string.IsNullOrWhiteSpace(element.AssetPath) && assetIndexBySource.TryGetValue(element.AssetPath, out var resolvedAssetIndex))
+                var assetKey = ResolveAssetReferenceKey(element.AssetPath);
+                if (assetKey != null && assetIndexBySource.TryGetValue(assetKey, out var resolvedAssetIndex))
                 {
                     assetIndex = resolvedAssetIndex;
                 }
@@ -1396,6 +2099,21 @@ namespace WinOS_Editor
                     Y = element.Y,
                     Width = element.Width,
                     Height = element.Height,
+                    AnchorMinXPercent = element.AnchorMinXPercent,
+                    AnchorMinYPercent = element.AnchorMinYPercent,
+                    AnchorMaxXPercent = element.AnchorMaxXPercent,
+                    AnchorMaxYPercent = element.AnchorMaxYPercent,
+                    TranslateX = element.TranslateX,
+                    TranslateY = element.TranslateY,
+                    ScaleXPercent = element.ScaleXPercent,
+                    ScaleYPercent = element.ScaleYPercent,
+                    PivotXPercent = element.PivotXPercent,
+                    PivotYPercent = element.PivotYPercent,
+                    RotationDegrees = element.RotationDegrees,
+                    OpacityPercent = element.OpacityPercent,
+                    GridColumns = element.GridColumns,
+                    GridSpacingX = element.GridSpacingX,
+                    GridSpacingY = element.GridSpacingY,
                     ZIndex = element.ZIndex,
                     BackgroundColor = element.BackgroundColor,
                     ForegroundColor = element.ForegroundColor,
@@ -1447,7 +2165,7 @@ namespace WinOS_Editor
             using (var writer = new BinaryWriter(stream, Encoding.UTF8, false))
             {
                 writer.Write(Encoding.ASCII.GetBytes("WDXE"));
-                writer.Write((ushort)1);
+                writer.Write((ushort)3);
                 writer.Write(headerSize);
                 writer.Write((uint)document.CanvasWidth);
                 writer.Write((uint)document.CanvasHeight);
@@ -1500,7 +2218,9 @@ namespace WinOS_Editor
             }
 
             preservedLines.Add($"{packageAlias}:{packageAlias}\\{packageAlias}.wdexe");
-            foreach (var copy in assetCopies.OrderBy(item => item.Alias, StringComparer.Ordinal))
+            foreach (var copy in assetCopies
+                .Where(item => !string.IsNullOrWhiteSpace(item.RelativePath))
+                .OrderBy(item => item.Alias, StringComparer.Ordinal))
             {
                 preservedLines.Add($"{copy.Alias}:{copy.RelativePath}");
             }
@@ -1508,7 +2228,7 @@ namespace WinOS_Editor
             File.WriteAllLines(indexPath, preservedLines);
         }
 
-        private sealed record AssetCopyRecord(string SourcePath, string Alias, string RelativePath);
+        private sealed record AssetCopyRecord(string SourceKey, string Alias, string? RelativePath);
 
         private sealed class StringPool
         {
@@ -1537,7 +2257,7 @@ namespace WinOS_Editor
 
         private sealed class ElementRecord
         {
-            public const int Size = 68;
+            public const int Size = 128;
 
             public uint Id { get; init; }
             public int ParentId { get; init; }
@@ -1547,6 +2267,21 @@ namespace WinOS_Editor
             public int Y { get; init; }
             public int Width { get; init; }
             public int Height { get; init; }
+            public int AnchorMinXPercent { get; init; }
+            public int AnchorMinYPercent { get; init; }
+            public int AnchorMaxXPercent { get; init; }
+            public int AnchorMaxYPercent { get; init; }
+            public int TranslateX { get; init; }
+            public int TranslateY { get; init; }
+            public int ScaleXPercent { get; init; }
+            public int ScaleYPercent { get; init; }
+            public int PivotXPercent { get; init; }
+            public int PivotYPercent { get; init; }
+            public int RotationDegrees { get; init; }
+            public int OpacityPercent { get; init; }
+            public int GridColumns { get; init; }
+            public int GridSpacingX { get; init; }
+            public int GridSpacingY { get; init; }
             public int ZIndex { get; init; }
             public uint BackgroundColor { get; init; }
             public uint ForegroundColor { get; init; }
@@ -1567,6 +2302,21 @@ namespace WinOS_Editor
                 writer.Write(Y);
                 writer.Write(Width);
                 writer.Write(Height);
+                writer.Write(AnchorMinXPercent);
+                writer.Write(AnchorMinYPercent);
+                writer.Write(AnchorMaxXPercent);
+                writer.Write(AnchorMaxYPercent);
+                writer.Write(TranslateX);
+                writer.Write(TranslateY);
+                writer.Write(ScaleXPercent);
+                writer.Write(ScaleYPercent);
+                writer.Write(PivotXPercent);
+                writer.Write(PivotYPercent);
+                writer.Write(RotationDegrees);
+                writer.Write(OpacityPercent);
+                writer.Write(GridColumns);
+                writer.Write(GridSpacingX);
+                writer.Write(GridSpacingY);
                 writer.Write(ZIndex);
                 writer.Write(BackgroundColor);
                 writer.Write(ForegroundColor);
@@ -1637,7 +2387,9 @@ namespace WinOS_Editor
         private const uint InvalidOffset = 0xFFFFFFFF;
         private const uint InvalidAssetIndex = 0xFFFFFFFF;
         private const int HeaderSize = 60;
-        private const int ElementRecordSize = 68;
+        private const int ElementRecordSizeV1 = 68;
+        private const int ElementRecordSizeV2 = 100;
+        private const int ElementRecordSizeV3 = 128;
         private const int EventRecordSize = 16;
         private const int BindingRecordSize = 24;
         private const int AssetRecordSize = 4;
@@ -1669,15 +2421,22 @@ namespace WinOS_Editor
             var assetOffset = reader.ReadUInt32();
             var stringOffset = reader.ReadUInt32();
 
-            if (magic != "WDXE" || version != 1 || headerSize < HeaderSize)
+            if (magic != "WDXE" || (version != 1 && version != 2 && version != 3) || headerSize < HeaderSize)
             {
                 throw new InvalidDataException("This file is not a supported WinOS .wdexe package.");
             }
 
-            if (!SectionFits(elementOffset, elementCount * ElementRecordSize, stream.Length) ||
-                !SectionFits(eventOffset, eventCount * EventRecordSize, stream.Length) ||
-                !SectionFits(bindingOffset, bindingCount * BindingRecordSize, stream.Length) ||
-                !SectionFits(assetOffset, assetCount * AssetRecordSize, stream.Length) ||
+            var elementRecordSize = version switch
+            {
+                >= 3 => ElementRecordSizeV3,
+                2 => ElementRecordSizeV2,
+                _ => ElementRecordSizeV1,
+            };
+
+            if (!SectionFits(elementOffset, checked((uint)(elementCount * elementRecordSize)), stream.Length) ||
+                !SectionFits(eventOffset, checked((uint)(eventCount * EventRecordSize)), stream.Length) ||
+                !SectionFits(bindingOffset, checked((uint)(bindingCount * BindingRecordSize)), stream.Length) ||
+                !SectionFits(assetOffset, checked((uint)(assetCount * AssetRecordSize)), stream.Length) ||
                 !SectionFits(stringOffset, stringTableSize, stream.Length))
             {
                 throw new InvalidDataException("The .wdexe package is truncated or has invalid section offsets.");
@@ -1701,9 +2460,9 @@ namespace WinOS_Editor
             }
 
             var elementsById = new Dictionary<int, AppElementDefinition>();
-            reader.BaseStream.Position = elementOffset;
             for (var elementIndex = 0; elementIndex < elementCount; elementIndex++)
             {
+                reader.BaseStream.Position = elementOffset + (elementIndex * elementRecordSize);
                 var element = new AppElementDefinition
                 {
                     Id = (int)reader.ReadUInt32(),
@@ -1714,21 +2473,52 @@ namespace WinOS_Editor
                     Y = reader.ReadInt32(),
                     Width = reader.ReadInt32(),
                     Height = reader.ReadInt32(),
-                    ZIndex = reader.ReadInt32(),
-                    BackgroundColor = reader.ReadUInt32(),
-                    ForegroundColor = reader.ReadUInt32(),
-                    BorderColor = reader.ReadUInt32(),
-                    Value = reader.ReadInt32(),
-                    MinValue = reader.ReadInt32(),
-                    MaxValue = reader.ReadInt32(),
                 };
+
+                if (version >= 3)
+                {
+                    element.AnchorMinXPercent = reader.ReadInt32();
+                    element.AnchorMinYPercent = reader.ReadInt32();
+                    element.AnchorMaxXPercent = reader.ReadInt32();
+                    element.AnchorMaxYPercent = reader.ReadInt32();
+                    element.TranslateX = reader.ReadInt32();
+                    element.TranslateY = reader.ReadInt32();
+                    element.ScaleXPercent = reader.ReadInt32();
+                    element.ScaleYPercent = reader.ReadInt32();
+                    element.PivotXPercent = reader.ReadInt32();
+                    element.PivotYPercent = reader.ReadInt32();
+                    element.RotationDegrees = reader.ReadInt32();
+                    element.OpacityPercent = reader.ReadInt32();
+                    element.GridColumns = reader.ReadInt32();
+                    element.GridSpacingX = reader.ReadInt32();
+                    element.GridSpacingY = reader.ReadInt32();
+                }
+                else if (version >= 2)
+                {
+                    element.TranslateX = reader.ReadInt32();
+                    element.TranslateY = reader.ReadInt32();
+                    element.ScaleXPercent = reader.ReadInt32();
+                    element.ScaleYPercent = reader.ReadInt32();
+                    element.PivotXPercent = reader.ReadInt32();
+                    element.PivotYPercent = reader.ReadInt32();
+                    element.RotationDegrees = reader.ReadInt32();
+                    element.OpacityPercent = reader.ReadInt32();
+                }
+
+                element.ZIndex = reader.ReadInt32();
+                element.BackgroundColor = reader.ReadUInt32();
+                element.ForegroundColor = reader.ReadUInt32();
+                element.BorderColor = reader.ReadUInt32();
+                element.Value = reader.ReadInt32();
+                element.MinValue = reader.ReadInt32();
+                element.MaxValue = reader.ReadInt32();
 
                 var textOffset = reader.ReadUInt32();
                 var assetIndex = reader.ReadUInt32();
                 element.Text = ReadString(reader, stringOffset, stringTableSize, textOffset);
                 if (assetIndex != InvalidAssetIndex && assetIndex < assetAliases.Count)
                 {
-                    element.AssetPath = ResolveAssetPath(packagePath, assetAliases[(int)assetIndex], solutionRoot) ?? string.Empty;
+                    element.AssetPath = ResolveAssetReference(packagePath, assetAliases[(int)assetIndex], solutionRoot) ?? string.Empty;
                 }
 
                 document.Elements.Add(element);
@@ -1845,7 +2635,7 @@ namespace WinOS_Editor
             return bytes.Count == 0 ? string.Empty : Encoding.UTF8.GetString(bytes.ToArray());
         }
 
-        private static string? ResolveAssetPath(string packagePath, string assetAlias, string? solutionRoot)
+        private static string? ResolveAssetReference(string packagePath, string assetAlias, string? solutionRoot)
         {
             var packageDirectory = Path.GetDirectoryName(packagePath);
             if (!string.IsNullOrWhiteSpace(packageDirectory))
@@ -1861,39 +2651,9 @@ namespace WinOS_Editor
                 }
             }
 
-            solutionRoot ??= ProjectPaths.FindSolutionRoot(AppContext.BaseDirectory);
-            if (string.IsNullOrWhiteSpace(solutionRoot))
-            {
-                return null;
-            }
-
-            var virtualDriveRoot = Path.Combine(solutionRoot, "Run", "VirtualDrive");
-            var indexPath = Path.Combine(virtualDriveRoot, "index.wfs");
-            if (!File.Exists(indexPath))
-            {
-                return null;
-            }
-
-            foreach (var line in File.ReadLines(indexPath))
-            {
-                var separator = line.IndexOf(':');
-                if (separator <= 0)
-                {
-                    continue;
-                }
-
-                var alias = line[..separator].Trim();
-                if (!string.Equals(alias, assetAlias, StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                var relativePath = line[(separator + 1)..].Trim();
-                var candidate = Path.Combine(virtualDriveRoot, relativePath.Replace('\\', Path.DirectorySeparatorChar));
-                return File.Exists(candidate) ? candidate : null;
-            }
-
-            return null;
+            return AssetReferenceResolver.ResolveIndexedAliasPath(assetAlias, solutionRoot) != null
+                ? assetAlias
+                : null;
         }
 
         private sealed record ImportedBinding(

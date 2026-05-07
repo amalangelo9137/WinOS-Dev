@@ -4,379 +4,623 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         mc:Ignorable="d"
-        Title="WinOS Editor"
-        Width="1560"
-        Height="920"
-        MinWidth="1280"
-        MinHeight="760"
-        Background="#0F1720"
+        Title="WinOS-Editor"
+        Width="1600" Height="1000"
+        MinWidth="1400" MinHeight="800"
         Foreground="#F4F8FC"
-        Icon="/WinOS-Logo.png">
+        Icon="/WinOS-Logo.png"
+        WindowStartupLocation="CenterScreen" WindowStyle="ThreeDBorderWindow">
+
     <Window.InputBindings>
         <KeyBinding Key="O" Modifiers="Control" Command="ApplicationCommands.Open" />
     </Window.InputBindings>
     <Window.CommandBindings>
         <CommandBinding Command="ApplicationCommands.Open" Executed="Open_Executed" />
     </Window.CommandBindings>
+
     <Window.Resources>
-        <Style TargetType="TextBox">
-            <Setter Property="Background" Value="#0E1825" />
-            <Setter Property="Foreground" Value="#F4F8FC" />
-            <Setter Property="BorderBrush" Value="#30495F" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="Padding" Value="8,6" />
-            <Setter Property="CaretBrush" Value="#F4F8FC" />
-        </Style>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+
+        <SolidColorBrush x:Key="AccentBrush" Color="#3D5AFE"/>
+        <SolidColorBrush x:Key="CardBrush" Color="#161C26"/>
+        <SolidColorBrush x:Key="InputBrush" Color="#0E1825"/>
+        <SolidColorBrush x:Key="BorderBrush" Color="#24374A"/>
+        <SolidColorBrush x:Key="TextSecondary" Color="#9DB4C8"/>
+        <SolidColorBrush x:Key="DangerBrush" Color="#FF5252"/>
+
         <Style TargetType="Button">
-            <Setter Property="Background" Value="#1C3247" />
-            <Setter Property="Foreground" Value="#F4F8FC" />
-            <Setter Property="BorderBrush" Value="#36516A" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="Padding" Value="10,8" />
+            <Setter Property="Background" Value="#1A2533"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="Padding" Value="12,6"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6" x:Name="border">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="#2A3C4E"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="{StaticResource AccentBrush}"/>
+                                <Setter TargetName="border" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
+
+        <Style TargetType="TextBox">
+            <Setter Property="Background" Value="{StaticResource InputBrush}"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="8,6"/>
+            <Setter Property="CaretBrush" Value="White"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <EventSetter Event="GotKeyboardFocus" Handler="InspectorTextBox_GotKeyboardFocus"/>
+            <EventSetter Event="PreviewMouseLeftButtonDown" Handler="InspectorTextBox_PreviewMouseLeftButtonDown"/>
+            <EventSetter Event="PreviewMouseWheel" Handler="InspectorTextBox_PreviewMouseWheel"/>
+        </Style>
+
+        <Style TargetType="TextBlock">
+            <EventSetter Event="PreviewMouseWheel" Handler="InspectorLabel_PreviewMouseWheel"/>
+            <EventSetter Event="PreviewMouseLeftButtonDown" Handler="InspectorLabel_PreviewMouseLeftButtonDown"/>
+            <EventSetter Event="MouseMove" Handler="InspectorLabel_MouseMove"/>
+            <EventSetter Event="PreviewMouseLeftButtonUp" Handler="InspectorLabel_PreviewMouseLeftButtonUp"/>
+        </Style>
+
         <Style TargetType="ComboBox">
-            <Setter Property="Background" Value="#0E1825" />
-            <Setter Property="Foreground" Value="#F4F8FC" />
-            <Setter Property="BorderBrush" Value="#30495F" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="Padding" Value="6,4" />
+            <Setter Property="Background" Value="#0E1825"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="BorderBrush" Value="#24374A"/>
         </Style>
+
         <Style TargetType="ComboBoxItem">
-            <Setter Property="Background" Value="#142131" />
-            <Setter Property="Foreground" Value="#F4F8FC" />
+            <Setter Property="Background" Value="#161C26"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="Padding" Value="10,6"/>
+            <Style.Triggers>
+                <Trigger Property="IsHighlighted" Value="True">
+                    <Setter Property="Background" Value="#3D5AFE"/>
+                    <Setter Property="Foreground" Value="White"/>
+                </Trigger>
+            </Style.Triggers>
         </Style>
-        <Style TargetType="ListBox">
-            <Setter Property="Background" Value="#0E1825" />
-            <Setter Property="Foreground" Value="#F4F8FC" />
-            <Setter Property="BorderBrush" Value="#30495F" />
-            <Setter Property="BorderThickness" Value="1" />
-        </Style>
-        <Style TargetType="ListBoxItem">
-            <Setter Property="Padding" Value="8,6" />
-            <Setter Property="Margin" Value="0,0,0,2" />
-        </Style>
+
         <Style TargetType="CheckBox">
-            <Setter Property="Foreground" Value="#F4F8FC" />
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="Margin" Value="0,4"/>
         </Style>
-        <Style TargetType="Separator">
-            <Setter Property="Background" Value="#24374A" />
+
+        <Style TargetType="ListBox">
+            <Setter Property="Background" Value="{StaticResource InputBrush}"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+            <Setter Property="ItemContainerStyle">
+                <Setter.Value>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="Padding" Value="10,8"/>
+                        <Setter Property="Margin" Value="2"/>
+                    </Style>
+                </Setter.Value>
+            </Setter>
         </Style>
+        <SolidColorBrush x:Key="AccentBrush1" Color="#3D5AFE"/>
+        <SolidColorBrush x:Key="BorderBrush1" Color="#24374A"/>
+        <Style x:Key="ButtonStyle1" TargetType="{x:Type Button}">
+            <Setter Property="Background" Value="#1A2533"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="Padding" Value="12,6"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush1}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type Button}">
+                        <Border x:Name="border" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6,0,0,6">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Background" TargetName="border" Value="#2A3C4E"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter Property="Background" TargetName="border" Value="{StaticResource AccentBrush1}"/>
+                                <Setter Property="BorderBrush" TargetName="border" Value="{StaticResource AccentBrush1}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <SolidColorBrush x:Key="TextBox.MouseOver.Border" Color="#FF7EB4EA"/>
+        <SolidColorBrush x:Key="TextBox.Focus.Border" Color="#FF569DE5"/>
+        <ControlTemplate x:Key="TextBoxTemplate1" TargetType="{x:Type TextBoxBase}">
+            <Border x:Name="border" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" SnapsToDevicePixels="True" CornerRadius="0,6,6,0">
+                <ScrollViewer x:Name="PART_ContentHost" Focusable="false" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"/>
+            </Border>
+            <ControlTemplate.Triggers>
+                <Trigger Property="IsEnabled" Value="false">
+                    <Setter Property="Opacity" TargetName="border" Value="0.56"/>
+                </Trigger>
+                <Trigger Property="IsMouseOver" Value="true">
+                    <Setter Property="BorderBrush" TargetName="border" Value="{StaticResource TextBox.MouseOver.Border}"/>
+                </Trigger>
+                <Trigger Property="IsKeyboardFocused" Value="true">
+                    <Setter Property="BorderBrush" TargetName="border" Value="{StaticResource TextBox.Focus.Border}"/>
+                </Trigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate>
     </Window.Resources>
-    <Grid Margin="18">
-        <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="320" />
-            <ColumnDefinition Width="*" />
-            <ColumnDefinition Width="360" />
-        </Grid.ColumnDefinitions>
+    <Window.Background>
+        <ImageBrush ImageSource="/WinOS-Editor-BG.png" Stretch="UniformToFill"/>
+    </Window.Background>
+
+    <Grid Margin="15">
         <Grid.RowDefinitions>
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <Border Grid.Column="0" Margin="0,0,14,0" Padding="16" Background="#142131" BorderBrush="#24374A" BorderThickness="1" CornerRadius="14">
+        <Border Grid.Row="0" Background="{StaticResource CardBrush}" CornerRadius="10" Padding="15,10" Margin="0,0,0,15" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
             <DockPanel>
-                <StackPanel DockPanel.Dock="Top" Margin="0,0,0,16">
-                    <TextBlock FontSize="22" FontWeight="SemiBold" Text="App Package Authoring" />
-                    <TextBlock Margin="0,6,0,0" Foreground="#9DB4C8" Text="Flat scene authoring with alias-based .wdexe export straight into the WinOS virtual drive." TextWrapping="Wrap" />
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,20,0">
+                    <Image Source="/WinOS-Logo.png" Width="28" Height="28" Margin="0,0,12,0"/>
+                    <TextBlock Text="WinOS GUI App Editor" FontSize="18" FontWeight="ExtraBold" VerticalAlignment="Center" Foreground="#FF00F8C8"/>
                 </StackPanel>
 
-                <StackPanel DockPanel.Dock="Bottom" Margin="0,16,0,0">
-                    <TextBlock FontWeight="SemiBold" Text="Document" />
-                    <Grid Margin="0,8,0,8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="150" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Grid.Column="0" Margin="0,0,8,0">
-                            <TextBlock Foreground="#9DB4C8" Text="Name" />
-                            <TextBox Margin="0,4,0,0" Text="{Binding Document.Name, UpdateSourceTrigger=PropertyChanged}" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="1">
-                            <TextBlock Foreground="#9DB4C8" Text="Package Alias" />
-                            <TextBox Margin="0,4,0,0" Text="{Binding Document.PackageAlias, UpdateSourceTrigger=PropertyChanged}" />
-                        </StackPanel>
-                    </Grid>
-                    <Grid Margin="0,0,0,12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Grid.Column="0" Margin="0,0,8,0">
-                            <TextBlock Foreground="#9DB4C8" Text="Canvas Width" />
-                            <TextBox Margin="0,4,0,0" Text="{Binding Document.CanvasWidth, UpdateSourceTrigger=PropertyChanged}" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="1">
-                            <TextBlock Foreground="#9DB4C8" Text="Canvas Height" />
-                            <TextBox Margin="0,4,0,0" Text="{Binding Document.CanvasHeight, UpdateSourceTrigger=PropertyChanged}" />
-                        </StackPanel>
-                    </Grid>
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
+                    <Menu Background="Transparent" Margin="0,0,10,0">
+                        <MenuItem Header="➕ Add Component  " Foreground="White" FontSize="14" FontWeight="SemiBold" Padding="12,8" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
+                            <MenuItem.Background>
+                                <SolidColorBrush Color="#1A2533"/>
+                            </MenuItem.Background>
+                            <MenuItem Header="Panel" Click="AddPanel_Click" Background="{StaticResource CardBrush}" Foreground="White"/>
+                            <MenuItem Header="Canvas" Click="AddCanvas_Click" Background="{StaticResource CardBrush}" Foreground="White"/>
+                            <MenuItem Header="Canvas Group" Click="AddCanvasGroup_Click" Background="{StaticResource CardBrush}" Foreground="White"/>
+                            <MenuItem Header="Grid Layout Group" Click="AddGridLayoutGroup_Click" Background="{StaticResource CardBrush}" Foreground="White"/>
+                            <MenuItem Header="Label" Click="AddLabel_Click" Background="{StaticResource CardBrush}" Foreground="White"/>
+                            <MenuItem Header="Button" Click="AddButton_Click" Background="{StaticResource CardBrush}" Foreground="White"/>
+                            <MenuItem Header="Slider" Click="AddSlider_Click" Background="{StaticResource CardBrush}" Foreground="White"/>
+                            <MenuItem Header="Text Field" Click="AddTextField_Click" Background="{StaticResource CardBrush}" Foreground="White"/>
+                            <MenuItem Header="Toggle" Click="AddToggle_Click" Background="{StaticResource CardBrush}" Foreground="White"/>
+                            <MenuItem Header="Dropdown" Click="AddDropdown_Click" Background="{StaticResource CardBrush}" Foreground="White"/>
+                            <MenuItem Header="Image" Click="AddImage_Click" Background="{StaticResource CardBrush}" Foreground="White"/>
+                        </MenuItem>
+                    </Menu>
 
-                    <UniformGrid Columns="2" Margin="0,0,0,10">
-                        <Button Margin="0,0,8,8" Padding="10,8" Click="Open_Click" Content="Open .wdexe" />
-                        <Button Margin="0,0,0,8" Padding="10,8" Click="Export_Click" Content="Export Package" />
-                        <Button Margin="0,0,8,8" Padding="10,8" Click="AddPanel_Click" Content="Add Panel" />
-                        <Button Margin="0,0,0,8" Padding="10,8" Click="AddLabel_Click" Content="Add Label" />
-                        <Button Margin="0,0,8,8" Padding="10,8" Click="AddButton_Click" Content="Add Button" />
-                        <Button Margin="0,0,0,8" Padding="10,8" Click="AddSlider_Click" Content="Add Slider" />
-                        <Button Margin="0,0,8,8" Padding="10,8" Click="AddTextField_Click" Content="Add Text Field" />
-                        <Button Margin="0,0,0,8" Padding="10,8" Click="AddImage_Click" Content="Add Image" />
-                        <Button Margin="0,0,8,0" Padding="10,8" Click="DeleteElement_Click" Content="Delete Selected" />
-                    </UniformGrid>
-
-                    <TextBlock Foreground="#9DB4C8" Text="Tip: Ctrl+O imports a .wdexe package and its asset references." TextWrapping="Wrap" />
+                    <Separator Width="1" Background="{StaticResource BorderBrush}" Margin="10,5,20,5"/>
+                    <Button Content="   🗑 Delete Selected    " Click="DeleteElement_Click" Foreground="{StaticResource DangerBrush}" Background="Transparent" BorderBrush="#33FF5252"/>
                 </StackPanel>
 
-                <StackPanel>
-                    <TextBlock FontWeight="SemiBold" Text="Elements" />
-                    <ListBox Margin="0,8,0,0"
-                             ItemsSource="{Binding Document.Elements}"
-                             SelectedItem="{Binding SelectedElement, Mode=TwoWay}"
-                             DisplayMemberPath="DisplayName"
-                             Background="#0E1825"
-                             BorderBrush="#24374A"
-                             MinHeight="280" />
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button Content="  📂 Import Package  " Click="Open_Click" Margin="0,0,10,0"/>
+                    <Button Style="{DynamicResource ButtonStyle1}" Content="  🚀 Export Package  " Click="Export_Click" Background="#FF008840" FontWeight="Bold"/>
+                    <TextBox x:Name="textBox" Template="{DynamicResource TextBoxTemplate1}" TextWrapping="Wrap" Width="250" Padding="8,6,8,6" Text="{Binding customPath, BindsDirectlyToSource=True, ElementName=textBox, IsAsync=True, Mode=TwoWay, NotifyOnSourceUpdated=True, NotifyOnTargetUpdated=True, NotifyOnValidationError=True, UpdateSourceTrigger=PropertyChanged, ValidatesOnDataErrors=True, ValidatesOnExceptions=True}"/>
                 </StackPanel>
             </DockPanel>
         </Border>
 
-        <Border Grid.Column="1" Margin="0,0,14,0" Padding="16" Background="#101926" BorderBrush="#24374A" BorderThickness="1" CornerRadius="14">
-            <Grid>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                </Grid.RowDefinitions>
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="320"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="380"/>
+            </Grid.ColumnDefinitions>
 
-                <StackPanel Margin="0,0,0,12">
-                    <TextBlock FontSize="22" FontWeight="SemiBold" Text="Live Preview" />
-                    <TextBlock Margin="0,6,0,0" Foreground="#9DB4C8" Text="The preview reads the same document model that exports to the binary runtime package." TextWrapping="Wrap" />
-                </StackPanel>
+            <Border Grid.Column="0" Background="{StaticResource CardBrush}" CornerRadius="12,12,12,12" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" Padding="15">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
 
-                <Border Grid.Row="1" Background="#0B1118" BorderBrush="#24374A" BorderThickness="1" CornerRadius="12" Padding="18">
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                        </Grid.RowDefinitions>
-                        <TextBlock Foreground="#9DB4C8" Text="Drag regions are green by default in the sample so you can verify hit areas quickly." />
-                        <Viewbox Grid.Row="1" Margin="0,16,0,0" Stretch="Uniform">
-                            <Border Background="#081019" Padding="18" CornerRadius="8">
-                                <Canvas x:Name="PreviewCanvas"
-                                        Width="{Binding Document.CanvasWidth}"
-                                        Height="{Binding Document.CanvasHeight}"
-                                        Background="#0F1720" />
-                            </Border>
-                        </Viewbox>
-                    </Grid>
-                </Border>
-            </Grid>
-        </Border>
+                    <StackPanel Grid.Row="0" Margin="0,0,0,15">
+                        <TextBlock Text="DOCUMENT SETTINGS" Foreground="#FF00CE93" FontWeight="Bold" FontSize="16" Margin="0,0,0,10" TextAlignment="Center"/>
 
-        <Border Grid.Column="2" Padding="16" Background="#142131" BorderBrush="#24374A" BorderThickness="1" CornerRadius="14">
-            <ScrollViewer VerticalScrollBarVisibility="Auto">
-                <StackPanel>
-                    <TextBlock FontSize="22" FontWeight="SemiBold" Text="Inspector" />
-                    <TextBlock Margin="0,6,0,14" Foreground="#9DB4C8" Text="The kernel consumes these values directly when it parses the exported .wdexe package." TextWrapping="Wrap" />
+                        <TextBlock Foreground="{StaticResource TextSecondary}" Text="Package Name" Margin="0,0,0,4"/>
+                        <TextBox Text="{Binding Document.Name, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10"/>
 
-                    <StackPanel IsEnabled="{Binding HasSelectedElement}">
-                        <TextBlock FontWeight="SemiBold" Text="Element" />
-                        <Grid Margin="0,8,0,10">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0" Margin="0,0,8,0">
-                                <TextBlock Foreground="#9DB4C8" Text="Id" />
-                                <TextBox Margin="0,4,0,0" IsReadOnly="True" Text="{Binding SelectedElement.Id}" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="1">
-                                <TextBlock Foreground="#9DB4C8" Text="Parent Id" />
-                                <TextBox Margin="0,4,0,0" Text="{Binding SelectedElement.ParentId, UpdateSourceTrigger=PropertyChanged}" />
-                            </StackPanel>
-                        </Grid>
-
-                        <TextBlock Foreground="#9DB4C8" Text="Type" />
-                        <ComboBox Margin="0,4,0,10"
-                                  ItemsSource="{Binding ElementTypes}"
-                                  SelectedItem="{Binding SelectedElement.Type, Mode=TwoWay}" />
+                        <TextBlock Foreground="{StaticResource TextSecondary}" Text="Alias" Margin="0,0,0,4"/>
+                        <TextBox Text="{Binding Document.PackageAlias, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10"/>
 
                         <Grid Margin="0,0,0,10">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="10"/>
+                                <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0" Margin="0,0,8,0">
-                                <TextBlock Foreground="#9DB4C8" Text="X" />
-                                <TextBox Margin="0,4,0,0" Text="{Binding SelectedElement.X, UpdateSourceTrigger=PropertyChanged}" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="1" Margin="0,0,8,0">
-                                <TextBlock Foreground="#9DB4C8" Text="Y" />
-                                <TextBox Margin="0,4,0,0" Text="{Binding SelectedElement.Y, UpdateSourceTrigger=PropertyChanged}" />
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Foreground="{StaticResource TextSecondary}" Text="Canvas Width"/>
+                                <TextBox Text="{Binding Document.CanvasWidth, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,0"/>
                             </StackPanel>
                             <StackPanel Grid.Column="2">
-                                <TextBlock Foreground="#9DB4C8" Text="Z" />
-                                <TextBox Margin="0,4,0,0" Text="{Binding SelectedElement.ZIndex, UpdateSourceTrigger=PropertyChanged}" />
+                                <TextBlock Foreground="{StaticResource TextSecondary}" Text="Canvas Height"/>
+                                <TextBox Text="{Binding Document.CanvasHeight, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,0"/>
                             </StackPanel>
                         </Grid>
-
-                        <Grid Margin="0,0,0,10">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0" Margin="0,0,8,0">
-                                <TextBlock Foreground="#9DB4C8" Text="Width" />
-                                <TextBox Margin="0,4,0,0" Text="{Binding SelectedElement.Width, UpdateSourceTrigger=PropertyChanged}" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="1">
-                                <TextBlock Foreground="#9DB4C8" Text="Height" />
-                                <TextBox Margin="0,4,0,0" Text="{Binding SelectedElement.Height, UpdateSourceTrigger=PropertyChanged}" />
-                            </StackPanel>
-                        </Grid>
-
-                        <TextBlock Foreground="#9DB4C8" Text="Text" />
-                        <TextBox Margin="0,4,0,10" Text="{Binding SelectedElement.Text, UpdateSourceTrigger=PropertyChanged}" />
-
-                        <TextBlock Foreground="#9DB4C8" Text="Asset Path" />
-                        <TextBox Margin="0,4,0,10" Text="{Binding SelectedElement.AssetPath, UpdateSourceTrigger=PropertyChanged}" />
-
-                        <Grid Margin="0,0,0,10">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0" Margin="0,0,8,0">
-                                <TextBlock Foreground="#9DB4C8" Text="Value" />
-                                <TextBox Margin="0,4,0,0" Text="{Binding SelectedElement.Value, UpdateSourceTrigger=PropertyChanged}" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="1" Margin="0,0,8,0">
-                                <TextBlock Foreground="#9DB4C8" Text="Min" />
-                                <TextBox Margin="0,4,0,0" Text="{Binding SelectedElement.MinValue, UpdateSourceTrigger=PropertyChanged}" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="2">
-                                <TextBlock Foreground="#9DB4C8" Text="Max" />
-                                <TextBox Margin="0,4,0,0" Text="{Binding SelectedElement.MaxValue, UpdateSourceTrigger=PropertyChanged}" />
-                            </StackPanel>
-                        </Grid>
-
-                        <Grid Margin="0,0,0,10">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0" Margin="0,0,8,0">
-                                <TextBlock Foreground="#9DB4C8" Text="Background" />
-                                <TextBox Margin="0,4,0,0" Text="{Binding SelectedElement.BackgroundColorHex, UpdateSourceTrigger=PropertyChanged}" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="1" Margin="0,0,8,0">
-                                <TextBlock Foreground="#9DB4C8" Text="Foreground" />
-                                <TextBox Margin="0,4,0,0" Text="{Binding SelectedElement.ForegroundColorHex, UpdateSourceTrigger=PropertyChanged}" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="2">
-                                <TextBlock Foreground="#9DB4C8" Text="Border" />
-                                <TextBox Margin="0,4,0,0" Text="{Binding SelectedElement.BorderColorHex, UpdateSourceTrigger=PropertyChanged}" />
-                            </StackPanel>
-                        </Grid>
-
-                        <CheckBox Margin="0,0,0,6" IsChecked="{Binding SelectedElement.IsVisible}" Content="Visible" />
-                        <CheckBox Margin="0,0,0,6" IsChecked="{Binding SelectedElement.IsInteractive}" Content="Interactive" />
-                        <CheckBox Margin="0,0,0,6" IsChecked="{Binding SelectedElement.IsDraggableRegion}" Content="Draggable Region" />
-                        <CheckBox Margin="0,0,0,6" IsChecked="{Binding SelectedElement.HasWindowFrame}" Content="Window Frame" />
-                        <CheckBox Margin="0,0,0,16" IsChecked="{Binding SelectedElement.ClipsChildren}" Content="Clip Children" />
+                        <Separator Background="{StaticResource BorderBrush}" Margin="0,10"/>
                     </StackPanel>
 
-                    <Separator Margin="0,6,0,14" />
+                    <StackPanel Grid.Row="1">
+                        <TextBlock Text="ELEMENT HIERARCHY" Foreground="#FF00CE93" FontWeight="Bold" FontSize="16" Margin="0,0,0,10" TextAlignment="Center"/>
+                        <ListBox ItemsSource="{Binding Document.Elements}" 
+                                 SelectedItem="{Binding SelectedElement, Mode=TwoWay}" 
+                                 DisplayMemberPath="DisplayName" 
+                                 MinHeight="200" Height="517" 
+                                 />
+                    </StackPanel>
+                </Grid>
+            </Border>
 
-                    <StackPanel IsEnabled="{Binding HasSelectedElement}">
-                        <DockPanel Margin="0,0,0,8">
-                            <TextBlock DockPanel.Dock="Left" FontWeight="SemiBold" Text="Events" />
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                <Button Margin="0,0,8,0" Padding="8,4" Click="AddEvent_Click" Content="Add Event" />
-                                <Button Padding="8,4" Click="RemoveEvent_Click" Content="Remove Event" />
-                            </StackPanel>
-                        </DockPanel>
+            <Border Grid.Column="1" BorderThickness="0,1,0,1">
+                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+                    <Grid VerticalAlignment="Center" HorizontalAlignment="Center" Margin="40">
+                        <Border Background="#081019" Padding="20" CornerRadius="8">
+                            <Border.Effect>
+                                <DropShadowEffect BlurRadius="40" Opacity="0.5" ShadowDepth="5"/>
+                            </Border.Effect>
+                            <Canvas x:Name="PreviewCanvas" 
+                                    Width="{Binding Document.CanvasWidth}" 
+                                    Height="{Binding Document.CanvasHeight}" 
+                                    Background="#0F1720" 
+                                    ClipToBounds="True"/>
+                        </Border>
+                    </Grid>
+                </ScrollViewer>
+            </Border>
 
-                        <ListBox ItemsSource="{Binding SelectedElement.Events}"
-                                 SelectedItem="{Binding SelectedEvent, Mode=TwoWay}"
-                                 DisplayMemberPath="DisplayName"
-                                 Background="#0E1825"
-                                 BorderBrush="#24374A"
-                                 MinHeight="120" />
+            <Border Grid.Column="2" Background="{StaticResource CardBrush}" CornerRadius="12,12,12,12" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" Padding="20,20,20,20">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="0,0,10,0">
 
-                        <StackPanel Margin="0,12,0,0" IsEnabled="{Binding HasSelectedEvent}">
-                            <TextBlock Foreground="#9DB4C8" Text="Event Type" />
-                            <ComboBox Margin="0,4,0,12"
-                                      ItemsSource="{Binding EventTypes}"
-                                      SelectedItem="{Binding SelectedEvent.EventType, Mode=TwoWay}" />
+                        <TextBlock Text="INSPECTOR" FontSize="16" Foreground="#FF00AA6A" Margin="0,0,0,15" FontWeight="Bold" TextAlignment="Center"/>
 
-                            <DockPanel Margin="0,0,0,8">
-                                <TextBlock DockPanel.Dock="Left" FontWeight="SemiBold" Text="Bindings" />
+                        <StackPanel IsEnabled="{Binding HasSelectedElement}">
+                            <TextBlock Text="Core Properties" Foreground="#FF00863D" FontWeight="SemiBold" Margin="0,0,0,10" FontStyle="Italic"/>
+
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="10"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Foreground="{StaticResource TextSecondary}" Text="Id" Margin="0,0,0,4"/>
+                                    <TextBox IsReadOnly="True" Text="{Binding SelectedElement.Id}" Background="#0A1018" Foreground="#888"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Foreground="{StaticResource TextSecondary}" Text="Parent Id" Margin="0,0,0,4"/>
+                                    <TextBox Text="{Binding SelectedElement.ParentId, UpdateSourceTrigger=PropertyChanged}"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <TextBlock Foreground="{StaticResource TextSecondary}" Text="Type" Margin="0,0,0,4"/>
+                            <ComboBox ItemsSource="{Binding ElementTypes}" SelectedItem="{Binding SelectedElement.Type, Mode=TwoWay}" Margin="0,0,0,10" UseLayoutRounding="True"/>
+
+                            <TextBlock Foreground="{StaticResource TextSecondary}" Text="Anchor Preset" Margin="0,0,0,4"/>
+                            <ComboBox ItemsSource="{Binding AnchorPresets}" SelectedItem="{Binding SelectedElement.AnchorPreset, Mode=TwoWay}" Margin="0,0,0,10" UseLayoutRounding="True"/>
+
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="10"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="10"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Foreground="{StaticResource TextSecondary}" Text="Position X (supports %)" ToolTip="Use values like 24, 50%, or -10%" />
+                                    <TextBox Text="{Binding SelectedElement.XInput, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Foreground="{StaticResource TextSecondary}" Text="Position Y (supports %)" ToolTip="Use values like 16, 50%, or -10%" />
+                                    <TextBox Text="{Binding SelectedElement.YInput, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="4">
+                                    <TextBlock Foreground="{StaticResource TextSecondary}" Text="Z"/>
+                                    <TextBox Text="{Binding SelectedElement.ZIndex, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="10"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Foreground="{StaticResource TextSecondary}" Text="Width (supports %)" ToolTip="Use values like 240, 50%, or -10%" />
+                                    <TextBox Text="{Binding SelectedElement.WidthInput, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Foreground="{StaticResource TextSecondary}" Text="Height (supports %)" ToolTip="Use values like 40, 100%, or -10%" />
+                                    <TextBox Text="{Binding SelectedElement.HeightInput, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <TextBlock Text="Transform" Foreground="#FF00863D" FontWeight="SemiBold" Margin="0,5,0,10" FontStyle="Italic"/>
+
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="10"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Foreground="{StaticResource TextSecondary}" Text="Offset X (supports %)" ToolTip="Use values like 12, 10%, or -10%" />
+                                    <TextBox Text="{Binding SelectedElement.TranslateXInput, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Foreground="{StaticResource TextSecondary}" Text="Offset Y (supports %)" ToolTip="Use values like 8, 10%, or -10%" />
+                                    <TextBox Text="{Binding SelectedElement.TranslateYInput, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="10"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="10"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="10"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Foreground="{StaticResource TextSecondary}" Text="Anchor Min X %" FontSize="11"/>
+                                    <TextBox Text="{Binding SelectedElement.AnchorMinXPercent, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Foreground="{StaticResource TextSecondary}" Text="Anchor Min Y %" FontSize="11"/>
+                                    <TextBox Text="{Binding SelectedElement.AnchorMinYPercent, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="4">
+                                    <TextBlock Foreground="{StaticResource TextSecondary}" Text="Anchor Max X %" FontSize="11"/>
+                                    <TextBox Text="{Binding SelectedElement.AnchorMaxXPercent, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="6">
+                                    <TextBlock Foreground="{StaticResource TextSecondary}" Text="Anchor Max Y %" FontSize="11"/>
+                                    <TextBox Text="{Binding SelectedElement.AnchorMaxYPercent, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="10"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="10"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Foreground="{StaticResource TextSecondary}" Text="Scale X %" FontSize="11"/>
+                                    <TextBox Text="{Binding SelectedElement.ScaleXPercent, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Foreground="{StaticResource TextSecondary}" Text="Scale Y %" FontSize="11"/>
+                                    <TextBox Text="{Binding SelectedElement.ScaleYPercent, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="4">
+                                    <TextBlock Foreground="{StaticResource TextSecondary}" Text="Opacity %" FontSize="11"/>
+                                    <TextBox Text="{Binding SelectedElement.OpacityPercent, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="10"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="10"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Foreground="{StaticResource TextSecondary}" Text="Pivot X %" FontSize="11"/>
+                                    <TextBox Text="{Binding SelectedElement.PivotXPercent, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Foreground="{StaticResource TextSecondary}" Text="Pivot Y %" FontSize="11"/>
+                                    <TextBox Text="{Binding SelectedElement.PivotYPercent, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="4">
+                                    <TextBlock Foreground="{StaticResource TextSecondary}" Text="Rotation Deg" FontSize="11"/>
+                                    <TextBox Text="{Binding SelectedElement.RotationDegrees, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="10"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="10"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Foreground="{StaticResource TextSecondary}" Text="Grid Columns" FontSize="11"/>
+                                    <TextBox Text="{Binding SelectedElement.GridColumns, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Foreground="{StaticResource TextSecondary}" Text="Grid Spacing X" FontSize="11"/>
+                                    <TextBox Text="{Binding SelectedElement.GridSpacingX, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="4">
+                                    <TextBlock Foreground="{StaticResource TextSecondary}" Text="Grid Spacing Y" FontSize="11"/>
+                                    <TextBox Text="{Binding SelectedElement.GridSpacingY, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <TextBlock Foreground="{StaticResource TextSecondary}" Text="Text" Margin="0,0,0,4"/>
+                            <TextBox Text="{Binding SelectedElement.Text, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10"/>
+
+                            <TextBlock Foreground="{StaticResource TextSecondary}" Text="Asset Path / Alias" Margin="0,0,0,4"/>
+                            <TextBox Text="{Binding SelectedElement.AssetPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10"/>
+
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="5"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="5"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Foreground="{StaticResource TextSecondary}" Text="Value / Root Min Aspect %" FontSize="11"/>
+                                    <TextBox Text="{Binding SelectedElement.Value, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Foreground="{StaticResource TextSecondary}" Text="Min / Root Min Width" FontSize="11"/>
+                                    <TextBox Text="{Binding SelectedElement.MinValue, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="4">
+                                    <TextBlock Foreground="{StaticResource TextSecondary}" Text="Max / Root Min Height" FontSize="11"/>
+                                    <TextBox Text="{Binding SelectedElement.MaxValue, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <Grid Margin="0,0,0,15">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="5"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="5"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Foreground="{StaticResource TextSecondary}" Text="BG Color [Hex]" FontSize="11"/>
+                                    <TextBox Text="{Binding SelectedElement.BackgroundColorHex, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Foreground="{StaticResource TextSecondary}" Text="FG Color [Hex]" FontSize="11"/>
+                                    <TextBox Text="{Binding SelectedElement.ForegroundColorHex, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="4">
+                                    <TextBlock Foreground="{StaticResource TextSecondary}" Text="Border [Hex]" FontSize="11"/>
+                                    <TextBox Text="{Binding SelectedElement.BorderColorHex, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <WrapPanel Margin="0,0,0,15">
+                                <CheckBox IsChecked="{Binding SelectedElement.IsVisible}" Content="Visible" Width="100" Background="#FF0E1825" BorderBrush="#FF24374A" Foreground="#FF9DB4C8"/>
+                                <CheckBox IsChecked="{Binding SelectedElement.IsDraggableRegion}" Content="Draggable Region" Width="130" Background="#FF0E1825" BorderBrush="#FF24374A" Foreground="#FF9DB4C8"/>
+                                <CheckBox IsChecked="{Binding SelectedElement.IsInteractive}" Content="Interactive" Width="100" Background="#FF0E1825" BorderBrush="#FF24374A" Foreground="#FF9DB4C8"/>
+                                <CheckBox IsChecked="{Binding SelectedElement.ClipsChildren}" Content="Clip Children" Width="100" BorderBrush="#FF24374A" Background="#FF0E1825" Foreground="#FF9DB4C8"/>
+                                <CheckBox IsChecked="{Binding SelectedElement.HasWindowFrame}" Content="Window Frame" Width="130" Background="#FF0E1825" BorderBrush="#FF24374A" Foreground="#FF9DB4C8"/>
+                                <CheckBox IsChecked="{Binding SelectedElement.IsAlwaysOnTop}" Content="Always On Top" Width="130" Background="#FF0E1825" BorderBrush="#FF24374A" Foreground="#FF9DB4C8"/>
+                            </WrapPanel>
+                        </StackPanel>
+
+                        <Separator Background="{StaticResource BorderBrush}" Margin="0,10,0,20"/>
+
+                        <StackPanel IsEnabled="{Binding HasSelectedElement}">
+                            <DockPanel Margin="0,0,0,10">
+                                <TextBlock DockPanel.Dock="Left" Text="Events" Foreground="#FF00863D" FontWeight="SemiBold" FontStyle="Italic" Width="34"/>
                                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                    <Button Margin="0,0,8,0" Padding="8,4" Click="AddBinding_Click" Content="Add Binding" />
-                                    <Button Padding="8,4" Click="RemoveBinding_Click" Content="Remove Binding" />
+                                    <Button Content="  +  " Click="AddEvent_Click" Padding="8,4" Margin="0,0,5,0"/>
+                                    <Button Content="  -  " Click="RemoveEvent_Click" Padding="8,4" Foreground="{StaticResource DangerBrush}"/>
                                 </StackPanel>
                             </DockPanel>
 
-                            <ListBox ItemsSource="{Binding SelectedEvent.Bindings}"
-                                     SelectedItem="{Binding SelectedBinding, Mode=TwoWay}"
-                                     DisplayMemberPath="DisplayName"
-                                     Background="#0E1825"
-                                     BorderBrush="#24374A"
-                                     MinHeight="120" />
+                            <ListBox ItemsSource="{Binding SelectedElement.Events}" 
+                                     SelectedItem="{Binding SelectedEvent, Mode=TwoWay}" 
+                                     DisplayMemberPath="DisplayName" 
+                                     MinHeight="80" MaxHeight="120"/>
 
-                            <StackPanel Margin="0,12,0,0" IsEnabled="{Binding HasSelectedBinding}">
-                                <TextBlock Foreground="#9DB4C8" Text="Action" />
-                                <ComboBox Margin="0,4,0,10"
-                                          ItemsSource="{Binding ActionTypes}"
-                                          SelectedItem="{Binding SelectedBinding.ActionType, Mode=TwoWay}" />
+                            <StackPanel IsEnabled="{Binding HasSelectedEvent}">
+                                <TextBlock Foreground="{StaticResource TextSecondary}" Text="Event Type" Margin="0,0,0,4"/>
+                                <ComboBox ItemsSource="{Binding EventTypes}" SelectedItem="{Binding SelectedEvent.EventType, Mode=TwoWay}" Margin="0,0,0,20" Foreground="Black"/>
 
-                                <Grid Margin="0,0,0,10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" Margin="0,0,8,0">
-                                        <TextBlock Foreground="#9DB4C8" Text="Target Element Id" />
-                                        <TextBox Margin="0,4,0,0" Text="{Binding SelectedBinding.TargetElementId, UpdateSourceTrigger=PropertyChanged}" />
+                                <DockPanel Margin="0,0,0,10">
+                                    <TextBlock DockPanel.Dock="Left" Text="Bindings" Foreground="#FF00863D" FontWeight="SemiBold" VerticalAlignment="Center" FontStyle="Italic"/>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                        <Button Content="  +  " Click="AddBinding_Click" Padding="8,4" Margin="0,0,5,0"/>
+                                        <Button Content="  -  " Click="RemoveBinding_Click" Padding="8,4" Foreground="{StaticResource DangerBrush}"/>
                                     </StackPanel>
-                                    <StackPanel Grid.Column="1">
-                                        <TextBlock Foreground="#9DB4C8" Text="Property" />
-                                        <ComboBox Margin="0,4,0,0"
-                                                  ItemsSource="{Binding PropertyTypes}"
-                                                  SelectedItem="{Binding SelectedBinding.PropertyType, Mode=TwoWay}" />
-                                    </StackPanel>
-                                </Grid>
+                                </DockPanel>
 
-                                <Grid Margin="0,0,0,10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" Margin="0,0,8,0">
-                                        <TextBlock Foreground="#9DB4C8" Text="Int Value" />
-                                        <TextBox Margin="0,4,0,0" Text="{Binding SelectedBinding.IntValue, UpdateSourceTrigger=PropertyChanged}" />
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="1">
-                                        <TextBlock Foreground="#9DB4C8" Text="Color" />
-                                        <TextBox Margin="0,4,0,0" Text="{Binding SelectedBinding.ColorHex, UpdateSourceTrigger=PropertyChanged}" />
-                                    </StackPanel>
-                                </Grid>
+                                <ListBox ItemsSource="{Binding SelectedEvent.Bindings}" 
+                                         SelectedItem="{Binding SelectedBinding, Mode=TwoWay}" 
+                                         DisplayMemberPath="DisplayName" 
+                                         MinHeight="80" MaxHeight="120" Margin="0,0,0,10"/>
 
-                                <TextBlock Foreground="#9DB4C8" Text="String Value" />
-                                <TextBox Margin="0,4,0,0" Text="{Binding SelectedBinding.StringValue, UpdateSourceTrigger=PropertyChanged}" />
+                                <StackPanel IsEnabled="{Binding HasSelectedBinding}">
+                                    <TextBlock Foreground="{StaticResource TextSecondary}" Text="Action" Margin="0,0,0,4"/>
+                                    <ComboBox ItemsSource="{Binding ActionTypes}" SelectedItem="{Binding SelectedBinding.ActionType, Mode=TwoWay}" Margin="0,0,0,10" Foreground="Black"/>
+
+                                    <Grid Margin="0,0,0,10" Visibility="{Binding SelectedBinding.UsesTargetElementId, Converter={StaticResource BoolToVis}}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="10"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Foreground="{StaticResource TextSecondary}" Text="{Binding SelectedBinding.TargetElementIdLabel}" Margin="0,0,0,4"/>
+                                            <TextBox Text="{Binding SelectedBinding.TargetElementId, UpdateSourceTrigger=PropertyChanged}"/>
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <StackPanel Margin="0,0,0,10" Visibility="{Binding SelectedBinding.UsesPropertyType, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Foreground="{StaticResource TextSecondary}" Text="{Binding SelectedBinding.PropertyTypeLabel}" Margin="0,0,0,4"/>
+                                        <ComboBox ItemsSource="{Binding PropertyTypes}" SelectedItem="{Binding SelectedBinding.PropertyType, Mode=TwoWay}"/>
+                                    </StackPanel>
+
+                                    <StackPanel Margin="0,0,0,10" Visibility="{Binding SelectedBinding.UsesIntValue, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Foreground="{StaticResource TextSecondary}" Text="{Binding SelectedBinding.IntValueLabel}" Margin="0,0,0,4"/>
+                                        <TextBox Text="{Binding SelectedBinding.IntValue, UpdateSourceTrigger=PropertyChanged}"/>
+                                    </StackPanel>
+
+                                    <StackPanel Margin="0,0,0,10" Visibility="{Binding SelectedBinding.UsesBoolValue, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Foreground="{StaticResource TextSecondary}" Text="Visible" Margin="0,0,0,4"/>
+                                        <CheckBox IsChecked="{Binding SelectedBinding.BoolValue, Mode=TwoWay}" Content="Element Visible"/>
+                                    </StackPanel>
+
+                                    <StackPanel Margin="0,0,0,10" Visibility="{Binding SelectedBinding.UsesColorValue, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Foreground="{StaticResource TextSecondary}" Text="{Binding SelectedBinding.ColorValueLabel}" Margin="0,0,0,4"/>
+                                        <TextBox Text="{Binding SelectedBinding.ColorHex, UpdateSourceTrigger=PropertyChanged}"/>
+                                    </StackPanel>
+
+                                    <StackPanel Margin="0,0,0,10" Visibility="{Binding SelectedBindingUsesSystemStateKeySelection, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Foreground="{StaticResource TextSecondary}" Text="System State Key" Margin="0,0,0,4"/>
+                                        <ComboBox ItemsSource="{Binding SystemStateKeys}"
+                                                  SelectedItem="{Binding SelectedBinding.StringValue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                  IsEditable="True"/>
+                                    </StackPanel>
+
+                                    <StackPanel Margin="0,0,0,10" Visibility="{Binding SelectedBinding.UsesPlainStringValue, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Foreground="{StaticResource TextSecondary}" Text="{Binding SelectedBinding.StringValueLabel}" Margin="0,0,0,4"/>
+                                        <TextBox Text="{Binding SelectedBinding.StringValue, UpdateSourceTrigger=PropertyChanged}"
+                                                 MinHeight="38"
+                                                 AcceptsReturn="{Binding SelectedBinding.StringValueMultiline}"
+                                                 TextWrapping="Wrap"
+                                                 VerticalContentAlignment="Top"/>
+                                    </StackPanel>
+                                </StackPanel>
                             </StackPanel>
                         </StackPanel>
                     </StackPanel>
-                </StackPanel>
-            </ScrollViewer>
-        </Border>
+                </ScrollViewer>
+            </Border>
+        </Grid>
 
-        <Border Grid.Row="1" Grid.ColumnSpan="3" Margin="0,14,0,0" Padding="14,10" Background="#101926" BorderBrush="#24374A" BorderThickness="1" CornerRadius="12">
+        <Border Grid.Row="2" Margin="0,15,0,0" Padding="15,10" Background="#101926" CornerRadius="8" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
             <DockPanel>
-                <TextBlock DockPanel.Dock="Left" FontWeight="SemiBold" Text="{Binding StatusMessage}" />
-                <TextBlock HorizontalAlignment="Right" Foreground="#9DB4C8" Text="{Binding Document.PackageAlias, StringFormat=Exports update Run\\VirtualDrive\\{0} and regenerate index.wfs.}" />
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+                    <Ellipse Fill="#4CAF50" Width="8" Height="8" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                    <TextBlock Text="{Binding StatusMessage}" FontWeight="SemiBold" VerticalAlignment="Center" FontSize="12"/>
+                </StackPanel>
+                <TextBlock HorizontalAlignment="Right" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" FontSize="12">
+                    <Run Text="Output Directory: " FontWeight="Bold"/>
+                    <Run Text="Run\VirtualDrive\"/><Run Text="{Binding Document.PackageAlias}"/>
+                </TextBlock>
             </DockPanel>
         </Border>
     </Grid>
